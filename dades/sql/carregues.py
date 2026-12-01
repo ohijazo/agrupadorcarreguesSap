@@ -659,10 +659,10 @@ def _sacs_trasllat(quan: float, unitat_venda: str) -> int:
 
     A les comandes SAP posa els sacs a `PackQty`, pero a les sol·licituds de
     trasllat el deixa a 0 i nomes hi ha els kg. Es treuen de la unitat de
-    venda de l'article: S25KG -> 25 kg per sac. Les altres (UNI, palets) ja
-    son unitats.
+    venda de l'article: S25KG (o S25) -> 25 kg per sac. Les altres (UNI,
+    palets) ja son unitats.
     """
-    m = re.fullmatch(r"S(\d+(?:[.,]\d+)?)KG", (unitat_venda or "").strip().upper())
+    m = re.fullmatch(r"S(\d+(?:[.,]\d+)?)(?:KG)?", (unitat_venda or "").strip().upper())
     if not m:
         return int(quan)
     kg_sac = float(m.group(1).replace(",", "."))
@@ -724,6 +724,86 @@ def _trasllats_carrega(conn, docentry_carrega: int) -> list[dict]:
         if palletizable:
             doc["total_sacs"] += sacs
         doc["total_kg"] = round(doc["total_kg"] + kg, 2)
+    return list(per_doc.values())
+
+
+def obtenir_trasllats_carrega(eje: str, sca: str, car: str) -> list[dict]:
+    """Sol·licituds de trasllat (OWTQ) d'una carrega, per passar-les pel
+    motor d'embalatges com si fossin comandes (palets i etiquetes).
+
+    Cada linia porta les mateixes columnes que `_LINIES_SELECT` del motor
+    (`consultes._row_to_linia`), amb `linea_unidades` ja en sacs: a WTQ1
+    `PackQty` sol ser 0 (vegeu `_sacs_trasllat`). `palet` es la primera linia
+    de palet del trasllat (UNI amb "PALET" al nom), com fa el motor amb
+    `obtenir_palet_comanda`; None si no n'hi ha.
+    """
+    try:
+        docentry_carrega = int(car)
+    except (TypeError, ValueError):
+        return []
+    sql = """
+        SELECT q.DocEntry, q.DocNum, RTRIM(q.ToWhsCode) AS whs_codi,
+               RTRIM(w.WhsName) AS whs_nom,
+               l.LineNum AS linea_num,
+               RTRIM(l.ItemCode) AS art_codi,
+               RTRIM(l.Dscription) AS art_descrip,
+               l.Quantity AS quan, l.PackQty AS paq,
+               RTRIM(i.SalUnitMsr) AS unitat_venda,
+               CASE WHEN (UPPER(RTRIM(ISNULL(i.SalUnitMsr, ''))) IN ('GRA', 'KG', 'KGS') OR (i.QryGroup5 = 'Y' AND UPPER(RTRIM(ISNULL(i.SalUnitMsr, ''))) NOT LIKE 'S[0-9]%'))
+                    THEN 'GRA' ELSE
+             CASE WHEN UPPER(RTRIM(i.SalUnitMsr)) LIKE 'S[0-9]%KG' AND UPPER(LEFT(RTRIM(i.SalUnitMsr), LEN(RTRIM(i.SalUnitMsr)) - 2)) NOT LIKE 'S%[^0-9]%' THEN LEFT(RTRIM(i.SalUnitMsr), LEN(RTRIM(i.SalUnitMsr)) - 2) ELSE RTRIM(i.SalUnitMsr) END END AS tunitat,
+               i.SalPackUn AS sal_pack_un,
+               i.U_SEIUnitatsPalet AS uxc,
+               i.SWeight1 AS pes,
+               i.U_SEIUnitatsApilables AS cantidadapilable,
+               RTRIM(i.U_SEIPaletProd) AS palet_producte_estoc_raw,
+               i.QryGroup2 AS dimensio_especial_flag,
+               i.QryGroup3 AS sac_25_especial_flag,
+               i.QryGroup4 AS sac_colagne_flag,
+               RTRIM(l.WhsCode) AS magatzem
+        FROM   OWTQ q WITH (NOLOCK)
+        JOIN   WTQ1 l WITH (NOLOCK) ON l.DocEntry = q.DocEntry
+        JOIN   OITM i WITH (NOLOCK) ON i.ItemCode = l.ItemCode
+        LEFT   JOIN OWHS w WITH (NOLOCK) ON w.WhsCode = q.ToWhsCode
+        WHERE  q.U_SEIOrdCargId = ?
+        ORDER  BY q.DocNum, l.LineNum
+    """
+    conn = connectar()
+    try:
+        files = conn.execute(sql, docentry_carrega).fetchall()
+    finally:
+        conn.close()
+    per_doc: dict[int, dict] = {}
+    for r in files:
+        doc = per_doc.setdefault(r.DocEntry, {
+            "comanda": f"Trasllat {r.DocNum}",
+            "whs_codi": r.whs_codi or "",
+            "whs_nom": (r.whs_nom or "").strip(),
+            "palet": None,
+            "linies": [],
+        })
+        quan = float(r.quan or 0)
+        paq = float(r.paq or 0)
+        unitat = (r.unitat_venda or "").strip().upper()
+        descrip = (r.art_descrip or "").strip()
+        if doc["palet"] is None and unitat == "UNI" and "PALET" in descrip.upper():
+            doc["palet"] = {"art_codi": r.art_codi, "art_descrip": descrip}
+        doc["linies"].append({
+            "linea_num": r.linea_num,
+            "art_codi": r.art_codi,
+            "art_descrip": descrip,
+            "linea_unidades": paq if paq > 0 else _sacs_trasllat(quan, r.unitat_venda),
+            "tunitat": r.tunitat,
+            "sal_pack_un": r.sal_pack_un,
+            "uxc": r.uxc,
+            "pes": r.pes,
+            "cantidadapilable": r.cantidadapilable,
+            "palet_producte_estoc_raw": r.palet_producte_estoc_raw,
+            "dimensio_especial_flag": r.dimensio_especial_flag,
+            "sac_25_especial_flag": r.sac_25_especial_flag,
+            "sac_colagne_flag": r.sac_colagne_flag,
+            "magatzem": r.magatzem,
+        })
     return list(per_doc.values())
 
 

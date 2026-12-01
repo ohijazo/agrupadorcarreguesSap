@@ -73,6 +73,13 @@ def _setup_fake_motor():
     return fake_motor
 
 
+@pytest.fixture(autouse=True)
+def _sense_trasllats():
+    """Les càrregues dels tests no porten sol·licituds de trasllat (sense BD)."""
+    with patch("agregador.obtenir_trasllats_carrega", return_value=[]):
+        yield
+
+
 # --- Helpers de fixture --------------------------------------------------
 def _carrega(cid="2026/01/0000001", tra="TR1"):
     return {
@@ -184,3 +191,21 @@ def test_agrupar_cache_comanda_reutilitza_resultat():
         from agregador import agrupar
         agrupar([_carrega("2026/01/0000001"), _carrega("2026/01/0000002")])
     assert len(crides) == 1
+
+
+def test_agrupar_trasllat_surt_com_una_comanda():
+    """Una càrrega només amb un trasllat: els seus palets surten (per a les
+    etiquetes) amb la comanda "Trasllat N" i det_tipo "T"."""
+    _setup_fake_motor()
+    trasllat = {"comanda": "Trasllat 7", "whs_codi": "05", "whs_nom": "MALLORCA", "palet": None, "linies": []}
+    res = FakeResultat(
+        embalatges=[FakeEmbalatge(contingut=[FakeContingut("ART1", sacs=40, sacs_x_base=5)])],
+        linies=[FakeLinia("ART1", "Farina", "S25")],
+        palets=[FakePaletResum("01030", "Palet")],
+    )
+    with patch("agregador.obtenir_comandes_carrega", return_value=[]),          patch("agregador.obtenir_trasllats_carrega", return_value=[trasllat]),          patch("agregador._calcular_trasllat", return_value=res):
+        from agregador import agrupar
+        r = agrupar([_carrega()])
+    assert r.incidencies == []
+    assert [(p.comanda, p.sacs) for p in r.palets] == [("Trasllat 7", 40)]
+    assert r.productes[0].per_carrega[0].palets[0].det_tipo == "T"

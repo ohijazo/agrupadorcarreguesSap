@@ -10,7 +10,9 @@ El motor s'importa via sys.path injectat a app.py.
 from collections import defaultdict
 from typing import Any, Iterable
 
-from consultes_carregues import obtenir_comandes_carrega, obtenir_descrip_articles
+from consultes_carregues import (
+    obtenir_comandes_carrega, obtenir_descrip_articles, obtenir_trasllats_carrega,
+)
 from models_agrupacio import (
     AgrupacioProducte, CarregaPerProducte, CarregaResumen,
     Incidencia, PaletDetall, PaletFisic, ResultatAgrupacio, TipusPaletRecompte,
@@ -26,6 +28,40 @@ def _pes_per_tunitat(tunitat: str) -> float:
         except ValueError:
             return 0.0
     return 0.0
+
+
+def _calcular_trasllat(t: dict) -> Any:
+    """Embalatges d'una sol·licitud de trasllat (`obtenir_trasllats_carrega`).
+
+    El motor (`calcular_embalatges`) només llegeix comandes (ORDR), així que
+    aquí se'n fa el mateix a mà: les línies amb `_row_to_linia` del motor, les
+    regles amb una direcció de descàrrega PALET (és un magatzem nostre) i el
+    palet de les línies del trasllat o, si no n'hi ha, el de fusta europeu
+    (el mateix fallback que el motor).
+    """
+    from types import SimpleNamespace
+
+    import motor  # noqa: F401 — el seu _bootstrap posa regles/models al sys.path
+    from consultes import _row_to_linia  # type: ignore
+    from models import Direccio  # type: ignore
+    from regles import ART_PALET_FUSTA_EU, aplicar_regles  # type: ignore
+
+    linies = [_row_to_linia(SimpleNamespace(**l)) for l in t["linies"]]
+    direccio = Direccio(cli_codi=t["whs_codi"], adr_codi="", tipus_descarrega="PALET")
+    res = aplicar_regles(linies, direccio)
+    res.linies = linies
+    res.palets = []
+    if res.embalatges:
+        palet = t.get("palet") or {"art_codi": ART_PALET_FUSTA_EU, "art_descrip": ""}
+        for e in res.embalatges:
+            if not e.tipus_palet:
+                e.tipus_palet = palet["art_codi"]
+        codis = sorted({e.tipus_palet for e in res.embalatges})
+        descrips = obtenir_descrip_articles(codis)
+        if palet["art_descrip"]:
+            descrips.setdefault(palet["art_codi"], palet["art_descrip"])
+        res.palets = [SimpleNamespace(art_codi=k, art_descrip=descrips.get(k) or k) for k in codis]
+    return res
 
 
 def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
@@ -71,7 +107,10 @@ def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
         comandes = obtenir_comandes_carrega(
             c["eje_ejercicio"], c["sca_serie"], c["car_numero"]
         )
-        if not comandes:
+        trasllats = obtenir_trasllats_carrega(
+            c["eje_ejercicio"], c["sca_serie"], c["car_numero"]
+        )
+        if not comandes and not trasllats:
             resultat.incidencies.append(Incidencia(
                 carrega_id=c["carrega_id"],
                 comanda="-",
@@ -87,6 +126,8 @@ def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
         # les dates amb strftime abans de retornar-les al payload.
         data_carrega: str | None = c.get("car_fecllegada") or c.get("car_fecsalida") or c.get("car_fecha")
 
+        # (comanda, det_tipo, resultat del motor) de les comandes i els trasllats.
+        calculats: list[tuple[str, str, Any]] = []
         for a in comandes:
             tra_codi = c.get("tra_codi", "") or ""
             # `tra_codi` i `data_carrega` formen part de la clau de cache:
@@ -118,7 +159,27 @@ def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
                     missatge=f"Error calculant: {e}",
                 ))
                 continue
+            calculats.append((f"{a['sal_codigo']}/{a['cpa_albara']}", a.get("det_tipo", ""), res))
 
+        # Sol·licituds de trasllat a un altre magatzem nostre: es paletitzen
+        # igual que una comanda (palets, etiquetes), amb el magatzem de destí
+        # de "client".
+        for t in trasllats:
+            try:
+                res = _calcular_trasllat(t)
+            except (TypeError, AttributeError, NameError, ImportError):
+                raise
+            except Exception as e:
+                resultat.incidencies.append(Incidencia(
+                    carrega_id=c["carrega_id"],
+                    comanda=t["comanda"],
+                    tipus="error",
+                    missatge=f"Error calculant: {e}",
+                ))
+                continue
+            calculats.append((t["comanda"], "T", res))
+
+        for comanda, det_tipo, res in calculats:
             # Defensiu: si el motor retorna None (no només excepció) registrem
             # la incidència i continuem amb la següent comanda sense petar.
             if res is None or not getattr(res, "embalatges", None):
@@ -128,7 +189,7 @@ def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
                     estat_str = estat_attr.value if hasattr(estat_attr, "value") else str(estat_attr)  # type: ignore[union-attr]
                 resultat.incidencies.append(Incidencia(
                     carrega_id=c["carrega_id"],
-                    comanda=f"{a['sal_codigo']}/{a['cpa_albara']}",
+                    comanda=comanda,
                     tipus="warning",
                     missatge=f"Sense embalatges calculables (estat: {estat_str}).",
                 ))
@@ -167,7 +228,7 @@ def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
                 if not emb.es_embalatge_propi:
                     palet = PaletFisic(
                         carrega_id=c["carrega_id"],
-                        comanda=f"{a['sal_codigo']}/{a['cpa_albara']}",
+                        comanda=comanda,
                         tipus_palet=tipus,
                         tipus_palet_descrip=tipus_descrip,
                         sacs=0,
@@ -210,8 +271,8 @@ def agrupar(carregues_sel: list[dict]) -> ResultatAgrupacio:
                         sacs=sacs,
                         sacs_x_base=base_efectiva,
                         max_sacs=int(emb.max_sacs or 0),
-                        comanda=f"{a['sal_codigo']}/{a['cpa_albara']}",
-                        det_tipo=a.get("det_tipo", ""),
+                        comanda=comanda,
+                        det_tipo=det_tipo,
                     ))
                 if palet is not None and palet.sacs > 0:
                     resultat.palets.append(palet)

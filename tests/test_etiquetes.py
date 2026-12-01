@@ -78,3 +78,15 @@ def test_api_etiquetes_valida_les_carregues(monkeypatch):
     with app_module.app.test_client() as c:
         assert c.post("/api/etiquetes", json={"carregues": []}).status_code == 400
         assert c.post("/api/etiquetes", json={}).status_code == 400
+
+
+def test_trasllat_te_etiqueta_amb_el_magatzem_de_desti_despres_de_les_comandes():
+    adreces = {**ADRECES, "Trasllat 7": {"cli_codi": "05", "cli_nom": "MALLORCA", "carrer": "POL. IND., 3",
+                                          "poblacio": "PALMA", "cp": "07009"}}
+    r = ResultatAgrupacio(carregues=[_carrega(97)],
+                          palets=[_palet(97, "Trasllat 7", 40), _palet(97, "268/101", 30)])
+    out = etiquetes.construir(r, adreces)
+    assert [c["cli_nom"] for c in out["clients"]] == ["FORN BO", "MALLORCA"]
+    mall = out["clients"][1]
+    assert mall["poblacio"] == "PALMA" and mall["comandes"] == ["Trasllat 7"] and mall["n_client"] == 2
+    assert etiquetes._docnum_trasllat("Trasllat 7") == 7 and etiquetes._docnum_trasllat("268/101") is None

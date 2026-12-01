@@ -125,6 +125,12 @@ def obtenir_comandes_carrega(*args, **kwargs):
                        _impl_sl("obtenir_comandes_carrega"), *args, **kwargs)
 
 
+# Trasllats d'una carrega per al motor d'embalatges: nomes SQL, com el motor.
+def obtenir_trasllats_carrega(*args, **kwargs):
+    return _b.despatxa("obtenir_trasllats_carrega", _sql.obtenir_trasllats_carrega,
+                       None, *args, **kwargs)
+
+
 def resum_carrega(*args, **kwargs):
     return _b.despatxa("resum_carrega", _sql.resum_carrega,
                        _impl_sl("resum_carrega"), *args, **kwargs)
@@ -143,6 +149,11 @@ def llistar_albarans_carregues(*args, **kwargs):
 def obtenir_adreces_comandes(*args, **kwargs):
     return _b.despatxa("obtenir_adreces_comandes", _sql_etq.obtenir_adreces_comandes,
                        getattr(_sl_etq, "obtenir_adreces_comandes", None), *args, **kwargs)
+
+
+def obtenir_adreces_trasllats(*args, **kwargs):
+    return _b.despatxa("obtenir_adreces_trasllats", _sql_etq.obtenir_adreces_trasllats,
+                       None, *args, **kwargs)
 
 
 def llistar_albarans_dates(*args, **kwargs):

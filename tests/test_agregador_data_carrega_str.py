@@ -20,6 +20,13 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 
+@pytest.fixture(autouse=True)
+def _sense_trasllats():
+    """Les càrregues dels tests no porten sol·licituds de trasllat (sense BD)."""
+    with patch("agregador.obtenir_trasllats_carrega", return_value=[]):
+        yield
+
+
 @dataclass
 class FakeEstat:
     value: str = "OK"

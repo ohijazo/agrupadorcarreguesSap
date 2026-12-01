@@ -40,3 +40,35 @@ def obtenir_adreces_comandes(docnums: list[int]) -> dict[str, dict]:
     finally:
         conn.close()
     return out
+
+
+def obtenir_adreces_trasllats(docnums: list[int]) -> dict[str, dict]:
+    """El mateix per a sol·licituds de trasllat (OWTQ): {"Trasllat N": {...}}
+    amb el magatzem de destí (OWHS) de "client". Només SQL, com la resta dels
+    trasllats (al Service Layer encara és PENDENT)."""
+    nums = sorted({int(n) for n in docnums or []})
+    if not nums:
+        return {}
+    out: dict[str, dict] = {}
+    conn = connectar()
+    try:
+        for n in range(0, len(nums), _TROS):
+            tros = nums[n:n + _TROS]
+            ph = ",".join(["?"] * len(tros))
+            for r in conn.execute(f"""
+                SELECT q.DocNum, RTRIM(q.ToWhsCode) AS whs_codi, w.WhsName,
+                       w.Street, w.City, w.ZipCode
+                FROM   OWTQ q WITH (NOLOCK)
+                LEFT   JOIN OWHS w WITH (NOLOCK) ON w.WhsCode = q.ToWhsCode
+                WHERE  q.DocNum IN ({ph})
+            """, *tros).fetchall():
+                out[f"Trasllat {r.DocNum}"] = {
+                    "cli_codi": r.whs_codi or "",
+                    "cli_nom": (r.WhsName or "").strip(),
+                    "carrer": (r.Street or "").strip(),
+                    "poblacio": (r.City or "").strip(),
+                    "cp": (r.ZipCode or "").strip(),
+                }
+    finally:
+        conn.close()
+    return out
