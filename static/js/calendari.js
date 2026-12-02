@@ -244,7 +244,29 @@
         }
     }
 
+    // Càrregues de PRATS: quan a la mateixa data i hora de càrrega n'hi ha
+    // diverses amb "PRATS" al nom, només es mostra la que agrupa més d'una
+    // comanda i porta "COMANDES" al nom. Si cap no ho compleix, surten totes.
+    function filtraPrats(items) {
+        const teMot = (c, mot) => (c.car_descripcion || "").toUpperCase().includes(mot);
+        const esAgrupada = (c) => teMot(c, "COMANDES") && (Number(c.num_comandes) || 0) > 1;
+        const grups = new Map();   // "data|hora" -> càrregues PRATS
+        for (const c of items) {
+            if (!teMot(c, "PRATS")) continue;
+            const clau = `${String(c.car_fecsalida || "").slice(0, 10)}|${c.car_fecsalida_hora || ""}`;
+            if (!grups.has(clau)) grups.set(clau, []);
+            grups.get(clau).push(c);
+        }
+        const amagades = new Set();
+        for (const grup of grups.values()) {
+            if (grup.length < 2 || !grup.some(esAgrupada)) continue;
+            for (const c of grup) if (!esAgrupada(c)) amagades.add(c);
+        }
+        return amagades.size ? items.filter(c => !amagades.has(c)) : items;
+    }
+
     function agruparPerDia(items) {
+        items = filtraPrats(items);
         const perDia = new Map();
         for (const c of items) {
             const d = dataCalendari(c);
