@@ -83,8 +83,12 @@ function estat(a) {
         const per = a.cancelat_per ? ` · ${escA(a.cancelat_per)}` : "";
         return `<span class="alb-estat is-cancelat">Cancel·lat${per}</span>`;
     }
-    if (a.obert) return `<span class="alb-estat is-obert">Obert</span>`;
-    return `<span class="alb-estat is-tancat">Tancat</span>`;
+    const base = a.obert
+        ? `<span class="alb-estat is-obert">Obert</span>`
+        : `<span class="alb-estat is-tancat">Tancat</span>`;
+    return a.parcial
+        ? `${base} <span class="alb-estat is-parcial" title="No serveix tota la ${esTrasllat(a) ? "sol·licitud de trasllat" : "comanda"}">⚠ Parcial</span>`
+        : base;
 }
 
 // Els trasllats d'estoc (de la càrrega a un altre magatzem nostre) surten
@@ -108,6 +112,7 @@ function fetA(a) {
 function pintaFila(a) {
     const pdf = albState.pdf && !a.cancelat
         ? `<a class="btn btn-ghost alb-pdf" href="/albarans/${a.docentry}/pdf" target="_blank" rel="noopener"
+              data-docentry="${a.docentry}"
               aria-label="Obre ${escA(nomDoc(a))} en PDF">📄 PDF</a>`
         : "";
     const cancel = a.cancelable
@@ -207,10 +212,31 @@ function urlSeleccionats() {
     return { url: `/albarans/pdf?${qs}`, n: tria.length };
 }
 
+// Abans d'imprimir: si n'hi ha de parcials (no serveixen tota la comanda),
+// s'avisa i es pot fer enrere. Torna false si l'usuari cancel·la.
+async function avisaParcials(docentries) {
+    const parcials = albState.albarans.filter(a => docentries.includes(a.docentry) && a.parcial);
+    if (!parcials.length) return true;
+    const llista = parcials.map(a => `${nomDoc(a)} (${a.cli_nom || a.cli_codi})`).join(", ");
+    return mostrarConfirmacio({
+        titol: "⚠ Albarà parcial",
+        missatge: parcials.length === 1
+            ? `Compte: ${llista} és parcial, no serveix tota la comanda.`
+            : `Compte: aquests albarans són parcials, no serveixen tota la comanda: ${llista}.`,
+        btnOk: "Imprimeix igualment",
+        btnCancel: "Torna",
+    });
+}
+
+function seleccionats() {
+    return albState.albarans.filter(a => albState.sel.has(a.docentry) && imprimible(a)).map(a => a.docentry);
+}
+
 // Vista prèvia: el PDF en una pestanya nova.
-function previaSeleccionats() {
+async function previaSeleccionats() {
     const s = urlSeleccionats();
     if (!s) return;
+    if (!await avisaParcials(seleccionats())) return;
     window.open(s.url, "_blank", "noopener");
     toast("success", s.n === 1
         ? "S'obre l'albarà en una pestanya nova."
@@ -223,6 +249,7 @@ function previaSeleccionats() {
 async function imprimeixSeleccionats() {
     const s = urlSeleccionats();
     if (!s) return;
+    if (!await avisaParcials(seleccionats())) return;
     const btn = document.getElementById("alb-imprimeix");
     const text = btn.textContent;
     btn.disabled = true;
@@ -384,9 +411,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     document.getElementById("alb-cerca").addEventListener("input", pinta);
     document.getElementById("alb-refresca").addEventListener("click", refrescar);
-    document.getElementById("alb-files").addEventListener("click", ev => {
+    document.getElementById("alb-files").addEventListener("click", async ev => {
         const btn = ev.target.closest('[data-act="cancel-alb"]');
         if (btn && !btn.disabled) cancelaAlbara(btn);
+        // El PDF d'un albarà parcial: primer l'avís.
+        const pdf = ev.target.closest("a.alb-pdf");
+        const a = pdf && albState.albarans.find(x => x.docentry === Number(pdf.dataset.docentry));
+        if (a && a.parcial) {
+            ev.preventDefault();
+            if (await avisaParcials([a.docentry])) window.open(pdf.href, "_blank", "noopener");
+        }
     });
     document.getElementById("alb-files").addEventListener("change", ev => {
         const cb = ev.target.closest('[data-act="sel-alb"]');

@@ -50,7 +50,8 @@ def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[
                     "U_SEIOrdCargId ne null",
                     "CancelStatus ne 'csCancellation'"),
     )
-    albarans = [_doc(d) for d in docs]
+    # PENDENT: `parcial` (albara que no serveix tota la comanda) nomes per SQL.
+    albarans = [{**_doc(d), "parcial": False} for d in docs]
     return sorted(albarans, key=lambda a: (a["data"] or "", a["docentry"]), reverse=True)
 
 

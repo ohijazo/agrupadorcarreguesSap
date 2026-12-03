@@ -1097,6 +1097,7 @@
 .alb-estat.is-obert { color: #22543d; background: #c6f6d5; }
 .alb-estat.is-tancat { color: #2a4365; background: #bee3f8; }
 .alb-estat.is-cancelat { color: #9b2c2c; background: #fed7d7; }
+.alb-estat.is-parcial { color: #7b341e; background: #feebc8; }
 .alb-accions { text-align: right; white-space: nowrap; }
 .alb-accions .btn + .btn { margin-left: .4rem; }
 .alb-pdf,

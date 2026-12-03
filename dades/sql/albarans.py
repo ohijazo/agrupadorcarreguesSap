@@ -7,6 +7,10 @@ DocEntry, amb un dict per albara:
     usuari (UserSign: 22/23 = SGA1/SGA2), usuari_nom (OUSR.USER_CODE),
     creat ("YYYY-MM-DD HH:MM"), obert, cancelat
 
+`llistar_albarans_dates` i `llistar_albarans_granel_dates` hi afegeixen
+`parcial`: l'albara (o el trasllat) no serveix tota la comanda (o la
+sol·licitud de trasllat) d'on surt. Vegeu `_marca_parcials`.
+
 No hi surten els documents de cancel·lacio (CANCELED = 'C'): son el contrapunt
 intern de SAP d'un albara cancel·lat, no un albara que s'hagi d'imprimir.
 
@@ -22,7 +26,7 @@ from __future__ import annotations
 from datetime import date
 
 from dades.sql.carregues import connectar
-from dades.sql.pistolejat import _creat
+from dades.sql.pistolejat import OBJ_SOL_TRASLLAT, _creat
 
 _TROS = 500
 
@@ -93,6 +97,7 @@ def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[
               AND  t.CANCELED <> 'C'
         """, desde, fins, desde, fins, *usuaris).fetchall():
             albarans.append({**_fila(r), "docentry": -int(r.DocEntry), "tipus": "trasllat"})
+        _marca_parcials(conn, albarans)
     finally:
         conn.close()
     return sorted(albarans, key=lambda a: (a["data"] or "", abs(a["docentry"])), reverse=True)
@@ -135,6 +140,7 @@ def llistar_albarans_granel_dates(desde: date, fins: date) -> list[dict]:
               AND  {_SQL_GRANEL_PROPI}
         """, desde, fins, desde, fins).fetchall()
         albarans = [_fila(r) for r in files]
+        _marca_parcials(conn, albarans)
     finally:
         conn.close()
     return sorted(albarans, key=lambda a: (a["data"] or "", a["docentry"]), reverse=True)
@@ -163,6 +169,37 @@ def albarans_granel_propi(docentries: list[int]) -> set[int]:
     finally:
         conn.close()
     return trobats
+
+
+# Albara parcial: alguna linia de la comanda d'on surt no la serveix sencera
+# aquest albara (en serveix menys, o no hi es: s'ha deixat per a un altre
+# albara o s'ha tancat sense servir). Per al trasllat, el mateix amb la
+# sol·licitud de trasllat. Tolerancia per les quantitats amb decimals.
+_SQL_PARCIALS = """
+    SELECT DISTINCT b.DocEntry
+    FROM   (SELECT DISTINCT DocEntry, BaseEntry FROM {lin} WITH (NOLOCK)
+            WHERE  BaseType = {tipus} AND DocEntry IN ({ph})) b
+    JOIN   {base} r WITH (NOLOCK) ON r.DocEntry = b.BaseEntry
+    WHERE  r.Quantity > 0.0001 + COALESCE((
+               SELECT SUM(l.Quantity) FROM {lin} l WITH (NOLOCK)
+               WHERE  l.DocEntry = b.DocEntry AND l.BaseType = {tipus}
+                 AND  l.BaseEntry = r.DocEntry AND l.BaseLine = r.LineNum), 0)
+"""
+
+
+def _marca_parcials(conn, albarans: list[dict]) -> None:
+    for a in albarans:
+        a["parcial"] = False
+    for tipus, lin, base, base_type in (("albara", "DLN1", "RDR1", 17),
+                                         ("trasllat", "WTR1", "WTQ1", OBJ_SOL_TRASLLAT)):
+        per_doc = {abs(a["docentry"]): a for a in albarans if a["tipus"] == tipus}
+        ids = sorted(per_doc)
+        for n in range(0, len(ids), _TROS):
+            tros = ids[n:n + _TROS]
+            sql = _SQL_PARCIALS.format(lin=lin, base=base, tipus=base_type,
+                                       ph=",".join(["?"] * len(tros)))
+            for r in conn.execute(sql, *tros).fetchall():
+                per_doc[int(r.DocEntry)]["parcial"] = True
 
 
 def _fila(r) -> dict:
