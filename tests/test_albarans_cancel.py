@@ -290,6 +290,18 @@ def test_llista_diu_qui_ha_cancel_lat(client, monkeypatch):
     assert [a.get("cancelat_per") for a in j["albarans"]] == [None, "Adil Ennali", None]
 
 
+def test_llista_cancel_lat_fora_de_l_app_diu_l_usuari_de_sap(client, monkeypatch):
+    import db
+    c, app_module, _ = client
+    monkeypatch.setattr(app_module, "llistar_albarans_dates", lambda d, f, u: [
+        {"docentry": 2, "usuari": 22, "obert": False, "cancelat": True, "cancelat_sap": "Almacen"},
+        {"docentry": 3, "usuari": 22, "obert": False, "cancelat": True, "cancelat_sap": "Laura Damon"}])
+    monkeypatch.setattr(db, "fetch_all", lambda sql, params: [{"docentry": 2, "operari_nom": "Adil Ennali"}])
+    j = c.get("/api/albarans?desde=2026-11-09&fins=2026-11-09").get_json()
+    # Des de l'app: l'operari, no l'usuari del Service Layer.
+    assert [a.get("cancelat_per") for a in j["albarans"]] == ["Adil Ennali", "Laura Damon (SAP)"]
+
+
 def test_llista_sense_pg_surt_igual(client, monkeypatch):
     import db
     c, app_module, _ = client

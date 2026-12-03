@@ -909,6 +909,9 @@ def api_albarans():
         for a in albarans:
             if a["docentry"] in per:
                 a["cancelat_per"] = per[a["docentry"]]
+            elif a.get("cancelat_sap"):
+                # Cancel·lat fora de l'app (a SAP o des de l'SGA): l'usuari de SAP.
+                a["cancelat_per"] = f"{a['cancelat_sap']} (SAP)"
         return jsonify({"albarans": albarans, "pdf": bool(_crystal_pdf_url()), "cancelar": cancelar})
     except backend_dades.ERRORS_DADES:
         log.exception("DB error a albarans")

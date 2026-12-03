@@ -100,6 +100,7 @@ def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[
         """, desde, fins, desde, fins, *usuaris).fetchall():
             albarans.append({**_fila(r), "docentry": -int(r.DocEntry), "tipus": "trasllat"})
         _marca_parcials(conn, albarans)
+        _marca_cancelats_sap(conn, albarans)
     finally:
         conn.close()
     return sorted(albarans, key=lambda a: (a["data"] or "", abs(a["docentry"])), reverse=True)
@@ -227,6 +228,30 @@ def _quantitat_falta(quan: float, unitat: str | None) -> dict:
     if u in ("", "GRA", "KG", "KGS"):
         return {"kg": round(quan, 2)}
     return {"unitats": round(quan, 2)}
+
+
+# El document de cancel·lacio (CANCELED = 'C') apunta l'original a les linies:
+# BaseType = el tipus de l'original (15 albara, 67 trasllat).
+_SQL_CANCELATS_SAP = """
+    SELECT DISTINCT l.BaseEntry AS DocEntry, COALESCE(NULLIF(RTRIM(u.U_NAME), ''), RTRIM(u.USER_CODE)) AS nom
+    FROM   {lin} l WITH (NOLOCK)
+    JOIN   {cap} x WITH (NOLOCK) ON x.DocEntry = l.DocEntry AND x.CANCELED = 'C'
+    LEFT   JOIN OUSR u WITH (NOLOCK) ON u.USERID = x.UserSign
+    WHERE  l.BaseType = {tipus} AND l.BaseEntry IN ({ph})
+"""
+
+
+def _marca_cancelats_sap(conn, albarans: list[dict]) -> None:
+    for tipus, cap, lin, base_type in (("albara", "ODLN", "DLN1", 15), ("trasllat", "OWTR", "WTR1", 67)):
+        per_doc = {abs(a["docentry"]): a for a in albarans if a["tipus"] == tipus and a["cancelat"]}
+        ids = sorted(per_doc)
+        for n in range(0, len(ids), _TROS):
+            tros = ids[n:n + _TROS]
+            sql = _SQL_CANCELATS_SAP.format(cap=cap, lin=lin, tipus=base_type,
+                                            ph=",".join(["?"] * len(tros)))
+            for r in conn.execute(sql, *tros).fetchall():
+                if r.nom:
+                    per_doc[int(r.DocEntry)]["cancelat_sap"] = r.nom
 
 
 def _fila(r) -> dict:
