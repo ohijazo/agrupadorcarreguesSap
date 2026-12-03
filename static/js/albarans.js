@@ -217,15 +217,32 @@ function urlSeleccionats() {
 async function avisaParcials(docentries) {
     const parcials = albState.albarans.filter(a => docentries.includes(a.docentry) && a.parcial);
     if (!parcials.length) return true;
-    const llista = parcials.map(a => `${nomDoc(a)} (${a.cli_nom || a.cli_codi})`).join(", ");
+    const linies = parcials.map(a => {
+        const arts = (a.falta || []).map(f => `· ${f.art_codi} ${f.art_descrip}: falten ${textFalta(f)}`);
+        return [`${capitalitza(nomDoc(a))} · ${a.cli_nom || a.cli_codi}`, ...arts].join("\n");
+    });
     return mostrarConfirmacio({
         titol: "⚠ Albarà parcial",
-        missatge: parcials.length === 1
-            ? `Compte: ${llista} és parcial, no serveix tota la comanda.`
-            : `Compte: aquests albarans són parcials, no serveixen tota la comanda: ${llista}.`,
+        missatge: (parcials.length === 1
+            ? "Compte: aquest albarà no serveix tota la comanda."
+            : "Compte: aquests albarans no serveixen tota la comanda.")
+            + "\n\n" + linies.join("\n\n"),
         btnOk: "Imprimeix igualment",
         btnCancel: "Torna",
     });
+}
+
+const fmtQ = new Intl.NumberFormat("ca-ES", { maximumFractionDigits: 1 });
+
+// "12 sacs (300 kg)", "450 kg" o "2 unitats".
+function textFalta(f) {
+    if (f.sacs != null) return `${fmtQ.format(f.sacs)} sacs (${fmtQ.format(f.kg)} kg)`;
+    if (f.kg != null) return `${fmtQ.format(f.kg)} kg`;
+    return `${fmtQ.format(f.unitats)} ${f.unitats === 1 ? "unitat" : "unitats"}`;
+}
+
+function capitalitza(s) {
+    return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function seleccionats() {

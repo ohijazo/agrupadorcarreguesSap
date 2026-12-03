@@ -9,7 +9,8 @@ DocEntry, amb un dict per albara:
 
 `llistar_albarans_dates` i `llistar_albarans_granel_dates` hi afegeixen
 `parcial`: l'albara (o el trasllat) no serveix tota la comanda (o la
-sol·licitud de trasllat) d'on surt. Vegeu `_marca_parcials`.
+sol·licitud de trasllat) d'on surt, i `falta`: quins articles i quant. Vegeu
+`_marca_parcials`.
 
 No hi surten els documents de cancel·lacio (CANCELED = 'C'): son el contrapunt
 intern de SAP d'un albara cancel·lat, no un albara que s'hagi d'imprimir.
@@ -23,6 +24,7 @@ al log i fa servir SQL igualment.
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from dades.sql.carregues import connectar
@@ -176,20 +178,27 @@ def albarans_granel_propi(docentries: list[int]) -> set[int]:
 # albara o s'ha tancat sense servir). Per al trasllat, el mateix amb la
 # sol·licitud de trasllat. Tolerancia per les quantitats amb decimals.
 _SQL_PARCIALS = """
-    SELECT DISTINCT b.DocEntry
+    SELECT b.DocEntry, RTRIM(r.ItemCode) AS art_codi, RTRIM(r.Dscription) AS art_descrip,
+           COALESCE(NULLIF(RTRIM(r.unitMsr), ''), RTRIM(i.SalUnitMsr)) AS unitat,
+           r.Quantity - s.servit AS falta
     FROM   (SELECT DISTINCT DocEntry, BaseEntry FROM {lin} WITH (NOLOCK)
             WHERE  BaseType = {tipus} AND DocEntry IN ({ph})) b
     JOIN   {base} r WITH (NOLOCK) ON r.DocEntry = b.BaseEntry
-    WHERE  r.Quantity > 0.0001 + COALESCE((
-               SELECT SUM(l.Quantity) FROM {lin} l WITH (NOLOCK)
-               WHERE  l.DocEntry = b.DocEntry AND l.BaseType = {tipus}
-                 AND  l.BaseEntry = r.DocEntry AND l.BaseLine = r.LineNum), 0)
+    LEFT   JOIN OITM i WITH (NOLOCK) ON i.ItemCode = r.ItemCode
+    CROSS  APPLY (SELECT COALESCE(SUM(l.Quantity), 0) AS servit FROM {lin} l WITH (NOLOCK)
+                  WHERE  l.DocEntry = b.DocEntry AND l.BaseType = {tipus}
+                    AND  l.BaseEntry = r.DocEntry AND l.BaseLine = r.LineNum) s
+    WHERE  r.Quantity > s.servit + 0.0001
+    ORDER  BY b.DocEntry, r.LineNum
 """
 
 
 def _marca_parcials(conn, albarans: list[dict]) -> None:
+    """Hi posa `parcial` i `falta`: els articles de la comanda que aquest
+    albara no serveix sencers, amb el que hi falta (vegeu `_quantitat_falta`)."""
     for a in albarans:
         a["parcial"] = False
+        a["falta"] = []
     for tipus, lin, base, base_type in (("albara", "DLN1", "RDR1", 17),
                                          ("trasllat", "WTR1", "WTQ1", OBJ_SOL_TRASLLAT)):
         per_doc = {abs(a["docentry"]): a for a in albarans if a["tipus"] == tipus}
@@ -199,7 +208,25 @@ def _marca_parcials(conn, albarans: list[dict]) -> None:
             sql = _SQL_PARCIALS.format(lin=lin, base=base, tipus=base_type,
                                        ph=",".join(["?"] * len(tros)))
             for r in conn.execute(sql, *tros).fetchall():
-                per_doc[int(r.DocEntry)]["parcial"] = True
+                a = per_doc[int(r.DocEntry)]
+                a["parcial"] = True
+                a["falta"].append({"art_codi": r.art_codi or "",
+                                   "art_descrip": (r.art_descrip or "").strip(),
+                                   **_quantitat_falta(float(r.falta), r.unitat)})
+
+
+def _quantitat_falta(quan: float, unitat: str | None) -> dict:
+    """La quantitat de la linia es en kg, tret dels articles per unitats
+    (palets: UNI). Unitat de sacs (S25 o S25KG, 25 kg per sac): {sacs, kg};
+    kg o granel: {kg}; la resta: {unitats}."""
+    u = (unitat or "").strip().upper()
+    m = re.fullmatch(r"S(\d+(?:[.,]\d+)?)(?:KG)?", u)
+    kg_sac = float(m.group(1).replace(",", ".")) if m else 0
+    if kg_sac > 0:
+        return {"sacs": round(quan / kg_sac, 1), "kg": round(quan, 2)}
+    if u in ("", "GRA", "KG", "KGS"):
+        return {"kg": round(quan, 2)}
+    return {"unitats": round(quan, 2)}
 
 
 def _fila(r) -> dict:

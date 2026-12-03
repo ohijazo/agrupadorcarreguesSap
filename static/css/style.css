@@ -989,6 +989,7 @@ body {
 }
 .app-dialog-message {
     margin: 0;
+    white-space: pre-line;   /* salts de linia del missatge */
     font-size: .95rem;
     color: var(--gray-700);
     line-height: 1.45;
