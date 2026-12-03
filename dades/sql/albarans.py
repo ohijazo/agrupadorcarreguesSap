@@ -245,7 +245,14 @@ def _marca_parcials(conn, albarans: list[dict]) -> None:
                 a["falta"].append({"art_codi": r.art_codi or "",
                                    "art_descrip": (r.art_descrip or "").strip(),
                                    "comanda": int(r.comanda),
+                                   "palet": _es_palet(r.unitat, r.art_descrip),
                                    **_quantitat_falta(float(r.falta), r.unitat)})
+
+
+def _es_palet(unitat: str | None, descrip: str | None) -> bool:
+    """El mateix criteri que el palet dels trasllats (`dades/sql/carregues.py`):
+    per unitats i "PALET" a la descripcio. L'avis per correu no els compta."""
+    return (unitat or "").strip().upper() == "UNI" and "PALET" in (descrip or "").upper()
 
 
 def _quantitat_falta(quan: float, unitat: str | None) -> dict:

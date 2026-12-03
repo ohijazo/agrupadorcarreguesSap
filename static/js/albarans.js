@@ -94,8 +94,10 @@ function estat(a) {
 }
 
 // Albarà parcial que encara no s'ha avisat per correu (un sol avís per albarà).
+// Si només hi falten palets no cal avisar: el correu no els porta.
 function notificable(a) {
-    return a.parcial && !a.cancelat && !a.notificat_per && !albState.granel;
+    return a.parcial && !a.cancelat && !a.notificat_per && !albState.granel
+        && (a.falta || []).some(f => !f.palet);
 }
 
 // Els trasllats d'estoc (de la càrrega a un altre magatzem nostre) surten

@@ -27,7 +27,7 @@ def _albara(**kw):
          "falta": [{"art_codi": "30560", "art_descrip": "FARINA Nº5F", "comanda": 26600452,
                     "sacs": 40.0, "kg": 1000.0},
                    {"art_codi": "01010", "art_descrip": "BASE PALET", "comanda": 26600452,
-                    "unitats": 2.0}]}
+                    "palet": True, "unitats": 2.0}]}
     a.update(kw)
     return a
 
@@ -101,6 +101,21 @@ def test_no_parcial_no_envia(client, monkeypatch):
     monkeypatch.setattr(app_module, "parcial_albara", lambda n: _albara(parcial=False, falta=[]))
     assert _notifica(c).status_code == 409
     assert enviats == [] and pg.notificats == {}
+
+
+def test_nomes_falten_palets_no_envia(client, monkeypatch):
+    c, app_module, pg, enviats = client
+    monkeypatch.setattr(app_module, "parcial_albara", lambda n: _albara(falta=[
+        {"art_codi": "01010", "art_descrip": "BASE PALET", "comanda": 1, "palet": True, "unitats": 2.0}]))
+    r = _notifica(c)
+    assert r.status_code == 409 and "palets" in r.get_json()["error"]
+    assert enviats == [] and pg.notificats == {}
+
+
+def test_es_palet():
+    from dades.sql.albarans import _es_palet
+    assert _es_palet("UNI", "BASE PALET") and _es_palet("UNI", "PALET FUSTA EUROPEU 120X80")
+    assert not _es_palet("S25", "FARINA PALET") and not _es_palet("UNI", "SAC BUIT")
 
 
 def test_no_existeix(client, monkeypatch):
@@ -178,6 +193,7 @@ def test_enviament_per_graph(monkeypatch):
     cos = msg["body"]["content"]
     assert "&lt;script&gt;" in cos and "<script>" not in cos
     assert "40 sacs (1.000 kg)" in cos and "26600452" in cos and "Joan" in cos
+    assert "BASE PALET" not in cos   # els palets no van al correu
 
 
 def test_sense_credencials_no_llença(monkeypatch):

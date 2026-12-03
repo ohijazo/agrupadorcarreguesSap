@@ -93,6 +93,11 @@ def _num(x: float) -> str:
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def productes_falta(albara: dict) -> list[dict]:
+    """El que falta, sense els palets: a farinera@ no li cal saber-ho."""
+    return [f for f in albara.get("falta") or [] if not f.get("palet")]
+
+
 def text_falta(f: dict) -> str:
     """"12 sacs (300 kg)", "450 kg" o "2 unitats" (com l'avis de la pantalla)."""
     if f.get("sacs") is not None:
@@ -107,12 +112,13 @@ def _cos_parcial(a: dict, enviat_per: str) -> str:
     trasllat = a.get("tipus") == "trasllat"
     doc = "trasllat" if trasllat else "albarà"
     base = "sol·licitud de trasllat" if trasllat else "comanda"
-    comandes = sorted({str(f["comanda"]) for f in a["falta"] if f.get("comanda")})
+    falta = productes_falta(a)
+    comandes = sorted({str(f["comanda"]) for f in falta if f.get("comanda")})
     files = "".join(
         f"<tr><td style='padding:4px 8px;border-bottom:1px solid #e2e8f0'>{escape(f.get('art_codi', ''))}</td>"
         f"<td style='padding:4px 8px;border-bottom:1px solid #e2e8f0'>{escape(f.get('art_descrip', ''))}</td>"
         f"<td style='padding:4px 8px;border-bottom:1px solid #e2e8f0;text-align:right'>{escape(text_falta(f))}</td></tr>"
-        for f in a["falta"])
+        for f in falta)
     dades = [
         (doc.capitalize(), str(a["docnum"])),
         ("Data", a.get("data") or ""),

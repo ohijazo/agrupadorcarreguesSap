@@ -1192,6 +1192,8 @@ def notifica_albara_parcial(doc_entry: int):
                 return jsonify({"error": "Aquest albarà no existeix a SAP."}), 404
             if not a["parcial"]:
                 return jsonify({"error": "Aquest albarà ja serveix tota la comanda: no cal avisar."}), 409
+            if not notificacions.productes_falta(a):
+                return jsonify({"error": "Només hi falten palets: no cal avisar."}), 409
             r = notificacions.enviar_albara_parcial(a, enviat_per)
             if not r["ok"]:
                 return jsonify({"error": f"No s'ha pogut enviar el correu: {r['error']}"}), 503
