@@ -53,15 +53,33 @@ def estat_trasllat(doc_entry: int) -> dict | None:
         d = client()._get(f"StockTransfers({int(doc_entry)})")
     except SLNotFoundError:
         return None
+    usuari = d.get("UserSign")
+    if usuari is None:
+        usuari = _usuari_trasllat(int(doc_entry))
     return {
         "docentry": int(d["DocEntry"]),
         "docnum": int(d["DocNum"]),
         "carrega": int(d["U_SEIOrdCargId"]) if d.get("U_SEIOrdCargId") is not None else None,
-        "usuari": int(d["UserSign"]) if d.get("UserSign") is not None else None,
+        "usuari": int(usuari) if usuari is not None else None,
         "obert": d.get("DocumentStatus") == "bost_Open",
         "cancelat": d.get("CancelStatus") in ("csYes", "csCancellation"),
         "linies_tancades": 0,   # un trasllat no es factura
     }
+
+
+def _usuari_trasllat(doc_entry: int) -> int | None:
+    """UserSign del trasllat per SQL: el Service Layer no el dona a
+    `StockTransfers` (comprovat el 03-12-2026), i sense ell cap trasllat de
+    l'SGA no es podria cancel·lar des de l'app."""
+    from dades.sql.carregues import connectar
+
+    conn = connectar()
+    try:
+        r = conn.execute("SELECT UserSign FROM OWTR WITH (NOLOCK) WHERE DocEntry = ?",
+                         doc_entry).fetchone()
+    finally:
+        conn.close()
+    return r.UserSign if r else None
 
 
 def motiu_no_cancelable(estat: dict, usuaris_sga: set[int], nom: str = "albarà") -> str | None:

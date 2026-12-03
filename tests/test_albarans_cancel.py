@@ -350,6 +350,20 @@ def test_cancel_amb_error_i_no_cancel_lat_propaga(esc, monkeypatch):
         esc.cancelar_albara(148)
 
 
+def test_estat_trasllat_agafa_l_usuari_per_sql(esc, monkeypatch):
+    # El Service Layer no dona UserSign a StockTransfers: sense ell, cap
+    # trasllat de l'SGA es podia cancel·lar des de l'app.
+    class _C:
+        def _get(self, path):
+            return {"DocEntry": 6, "DocNum": 26030004, "DocumentStatus": "bost_Open",
+                    "CancelStatus": "csNo", "U_SEIOrdCargId": 39}
+    monkeypatch.setattr(esc, "client", lambda: _C())
+    monkeypatch.setattr(esc, "_usuari_trasllat", lambda n: 22)
+    e = esc.estat_trasllat(6)
+    assert e["usuari"] == 22
+    assert esc.motiu_no_cancelable(e, {22, 23}, "trasllat") is None
+
+
 def test_missatge_sap(esc):
     e = esc.SLError("x", status_code=400, body={"error": {"message": {"value": " No es pot "}}})
     assert esc.missatge_sap(e) == "No es pot"
