@@ -1103,6 +1103,8 @@
                 const a = articles && articles[art];
                 if (!a) { td.textContent = "—"; td.classList.add("muted"); td.title = "Sense dades de pistolejat"; return; }
                 td.innerHTML = htmlPistolejatArticle(a, tr.dataset.tunitat);
+                // Línia que no està tota: en vermell perquè es vegi d'una ullada.
+                tr.classList.toggle("is-incomplet", a.estat !== "complet");
             });
         });
         const resum = body.querySelector(".cal-alb-resum");

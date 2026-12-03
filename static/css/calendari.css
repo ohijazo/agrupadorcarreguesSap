@@ -709,6 +709,13 @@
 .cal-pist-art.is-complet { color: #22543d; font-weight: 600; }
 .cal-pist-art.is-complet .cal-pist-barra > span { background: #38a169; }
 .cal-pist-art.is-pendent { color: #718096; }
+/* Línia que no està tota (falta pistolejar o l'albarà no l'ha servit sencera):
+   barra i text en vermell i la fila marcada, perquè es vegi d'una ullada. */
+.cal-pist-art.is-parcial, .cal-pist-art.is-pendent { color: #c53030; font-weight: 700; }
+.cal-pist-art.is-parcial .cal-pist-barra, .cal-pist-art.is-pendent .cal-pist-barra { background: #fed7d7; }
+.cal-pist-art.is-parcial .cal-pist-barra > span { background: #e53e3e; }
+tr.is-incomplet > td { background: #fff5f5; }
+tr.is-incomplet > td:first-child { box-shadow: inset 3px 0 0 #e53e3e; }
 .cal-legend-pist {
     display: inline-flex;
     align-items: center;
