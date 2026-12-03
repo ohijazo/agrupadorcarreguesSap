@@ -213,10 +213,42 @@ AccuracySec=15s
 WantedBy=timers.target
 TIMERPIST
 
+    # Avisos d'albara parcial: si l'albara avisat es cancel·la i se'n fa un de
+    # complet, s'envia sol el correu que ho rectifica (avisos_parcials.py).
+    info "Instal·lant o actualitzant la rectificacio dels avisos d'albara parcial..."
+    cat > "/etc/systemd/system/${SERVICE_NAME}-avisos.service" <<UNITAVIS
+[Unit]
+Description=Rectificacio dels avisos d'albara parcial (variant SAP B1)
+After=network.target postgresql.service
+
+[Service]
+Type=oneshot
+User=$APP_USER
+Group=$APP_USER
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$APP_DIR/.env
+Environment=KAIS_APP_PATH=$KAIS_PATH
+ExecStart=$VENV_DIR/bin/python $APP_DIR/scripts/rectificar_avisos_parcials.py
+UNITAVIS
+
+    cat > "/etc/systemd/system/${SERVICE_NAME}-avisos.timer" <<TIMERAVIS
+[Unit]
+Description=Rectificacio dels avisos d'albara parcial cada 2 minuts
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
+TIMERAVIS
+
     systemctl daemon-reload
     systemctl enable --now "${SERVICE_NAME}-agregats.timer"
     systemctl enable --now "${SERVICE_NAME}-agregats-complet.timer"
     systemctl enable --now "${SERVICE_NAME}-pistolejat.timer"
+    systemctl enable --now "${SERVICE_NAME}-avisos.timer"
 }
 
 # ==============================================================

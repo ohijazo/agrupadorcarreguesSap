@@ -153,6 +153,33 @@ _SQL_GRANEL_PROPI = f"""
 """
 
 
+def albarans_posteriors(docentry: int, comandes: list[int]) -> list[int]:
+    """Albarans (o trasllats, si `docentry` es negatiu) no cancel·lats de les
+    `comandes` (DocNum de la comanda o de la sol·licitud de trasllat) fets
+    despres de `docentry`, el mes nou primer. Per rectificar l'avis d'un
+    albara parcial que s'ha cancel·lat i s'ha tornat a fer."""
+    nums = sorted({int(c) for c in comandes or []})
+    if not nums:
+        return []
+    trasllat = docentry < 0
+    cap, lin, base, tipus = (("OWTR", "WTR1", "OWTQ", OBJ_SOL_TRASLLAT) if trasllat
+                             else ("ODLN", "DLN1", "ORDR", 17))
+    conn = connectar()
+    try:
+        files = conn.execute(f"""
+            SELECT DISTINCT d.DocEntry
+            FROM   {lin} l WITH (NOLOCK)
+            JOIN   {cap} d WITH (NOLOCK) ON d.DocEntry = l.DocEntry
+            JOIN   {base} c WITH (NOLOCK) ON c.DocEntry = l.BaseEntry
+            WHERE  l.BaseType = {tipus} AND c.DocNum IN ({",".join(["?"] * len(nums))})
+              AND  d.CANCELED = 'N' AND d.DocEntry > ?
+            ORDER  BY d.DocEntry DESC
+        """, *nums, abs(docentry)).fetchall()
+    finally:
+        conn.close()
+    return [-int(r.DocEntry) if trasllat else int(r.DocEntry) for r in files]
+
+
 def llistar_albarans_granel_dates(desde: date, fins: date) -> list[dict]:
     """Albarans de granel amb transport propi, fets per qualsevol usuari, amb
     DocDate o CreateDate entre `desde` i `fins`. Mateix dict que
@@ -266,7 +293,8 @@ def _quantitat_falta(quan: float, unitat: str | None) -> dict:
     # de mig sac no es un sac: llavors nomes els kg.
     sacs = int(round(quan / kg_sac)) if kg_sac > 0 else 0
     if sacs >= 1:
-        return {"sacs": sacs, "kg": round(quan, 2)}
+        # Els kg, dels sacs: que quadrin (40 sacs de 25 = 1.000 kg).
+        return {"sacs": sacs, "kg": round(sacs * kg_sac, 2)}
     if kg_sac > 0:
         return {"kg": round(quan, 2)}
     if u in ("", "GRA", "KG", "KGS"):

@@ -166,7 +166,13 @@ CREATE TABLE IF NOT EXISTS albarans_notificats (
     docnum      INTEGER     NOT NULL,
     enviat_per  TEXT        NOT NULL,
     destinatari TEXT        NOT NULL,
-    ts          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    comandes    INTEGER[]   NOT NULL DEFAULT '{}',   -- DocNum de les comandes que no serveix
+    ts          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Rectificacio automatica: l'albara s'ha cancel·lat i se n'ha fet un
+    -- de complet per a les mateixes comandes (avisos_parcials.py).
+    rectificat_docentry INTEGER,
+    rectificat_docnum   INTEGER,
+    rectificat_ts       TIMESTAMPTZ
 );
 
 -- ---------------------------------------------------------------------------

@@ -1197,10 +1197,13 @@ def notifica_albara_parcial(doc_entry: int):
             r = notificacions.enviar_albara_parcial(a, enviat_per)
             if not r["ok"]:
                 return jsonify({"error": f"No s'ha pogut enviar el correu: {r['error']}"}), 503
+            # Les comandes, per si es cancel·la i es torna a fer complet
+            # (avisos_parcials.rectifica_pendents).
             db.execute(
-                "INSERT INTO albarans_notificats (docentry, docnum, enviat_per, destinatari) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (docentry) DO NOTHING",
-                (doc_entry, a["docnum"], enviat_per, r["destinatari"]))
+                "INSERT INTO albarans_notificats (docentry, docnum, enviat_per, destinatari, comandes) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (docentry) DO NOTHING",
+                (doc_entry, a["docnum"], enviat_per, r["destinatari"],
+                 sorted({f["comanda"] for f in a["falta"] if f.get("comanda")})))
     except Exception:
         log.exception("Avís d'albarà parcial %s", doc_entry)
         return _err_genèric()

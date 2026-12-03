@@ -173,6 +173,11 @@ def parcial_albara(*args, **kwargs):
                        None, *args, **kwargs)
 
 
+def albarans_posteriors(*args, **kwargs):
+    return _b.despatxa("albarans_posteriors", _sql_alb.albarans_posteriors,
+                       None, *args, **kwargs)
+
+
 def albarans_granel_propi(*args, **kwargs):
     return _b.despatxa("albarans_granel_propi", _sql_alb.albarans_granel_propi,
                        None, *args, **kwargs)

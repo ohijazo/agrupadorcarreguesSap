@@ -45,8 +45,8 @@ class _PG:
         return [{"docentry": d, **n} for d, n in self.notificats.items() if d in params[0]]
 
     def execute(self, sql, params):
-        docentry, _docnum, enviat_per, _desti = params
-        self.notificats.setdefault(docentry, {"enviat_per": enviat_per,
+        docentry, _docnum, enviat_per, _desti, comandes = params
+        self.notificats.setdefault(docentry, {"enviat_per": enviat_per, "comandes": comandes,
                                               "ts": datetime(2026, 12, 3, 9, 30, tzinfo=timezone.utc)})
         return 1
 
@@ -208,7 +208,98 @@ def test_sense_credencials_no_llença(monkeypatch):
 
 def test_sacs_que_falten_sempre_sencers():
     from dades.sql.albarans import _quantitat_falta as q
-    assert q(998.0, "S25") == {"sacs": 40, "kg": 998.0}
+    assert q(998.0, "S25") == {"sacs": 40, "kg": 1000.0}   # els kg, dels sacs
     assert q(1000.0, "S25KG") == {"sacs": 40, "kg": 1000.0}
     assert q(10.0, "S25") == {"kg": 10.0}   # menys de mig sac: nomes kg
     assert q(2.0, "UNI") == {"unitats": 2.0}
+
+
+# --- Rectificacio automatica (avisos_parcials) -----------------------------
+class _PGRect:
+    def __init__(self, files):
+        self.files = {f["docentry"]: dict(f, rectificat_ts=None) for f in files}
+
+    def fetch_all(self, sql, params):
+        return [dict(f) for f in self.files.values() if f["rectificat_ts"] is None]
+
+    def execute(self, sql, params):
+        docentry = params[-1]
+        f = self.files[docentry]
+        if "rectificat_ts = NOW()" in sql:
+            if f["rectificat_ts"] is not None:
+                return 0
+            f.update(rectificat_docentry=params[0], rectificat_docnum=params[1], rectificat_ts="ara")
+        else:
+            f.update(rectificat_docentry=None, rectificat_docnum=None, rectificat_ts=None)
+        return 1
+
+
+@pytest.fixture
+def rect(monkeypatch):
+    import app  # noqa: F401  (carrega el .env i el sys.path)
+    import avisos_parcials as ap
+    import db
+    pg = _PGRect([{"docentry": 225, "docnum": 26700225, "comandes": [26600452],
+                   "ts": datetime(2026, 12, 3, 9, 30, tzinfo=timezone.utc)}])
+    monkeypatch.setattr(db, "fetch_all", pg.fetch_all)
+    monkeypatch.setattr(db, "execute", pg.execute)
+    monkeypatch.setattr(ap.audit, "log", lambda *a, **k: None)
+    sap = {225: _albara(cancelat=True),
+           240: _albara(docentry=240, docnum=26700240, cancelat=False, parcial=False, falta=[])}
+    monkeypatch.setattr(ap, "parcial_albara", lambda d: sap.get(d))
+    monkeypatch.setattr(ap, "albarans_posteriors", lambda d, c: [240])
+    enviats = []
+
+    def envia(anterior, nou):
+        enviats.append((anterior["docnum"], nou["docnum"]))
+        return {"ok": True, "destinatari": "farinera@agrienergia.com"}
+    monkeypatch.setattr(ap.notificacions, "enviar_rectificacio", envia)
+    return ap, pg, sap, enviats
+
+
+def test_rectifica_quan_es_cancel_la_i_es_refa_complet(rect):
+    ap, pg, _, enviats = rect
+    assert ap.rectifica_pendents() == {"revisats": 1, "rectificats": 1}
+    assert enviats == [(26700225, 26700240)]
+    assert pg.files[225]["rectificat_docnum"] == 26700240
+    assert ap.rectifica_pendents()["rectificats"] == 0   # no es repeteix
+    assert len(enviats) == 1
+
+
+def test_no_rectifica_si_no_s_ha_cancel_lat(rect):
+    ap, _, sap, enviats = rect
+    sap[225] = _albara(cancelat=False)
+    assert ap.rectifica_pendents()["rectificats"] == 0 and enviats == []
+
+
+def test_no_rectifica_si_el_nou_tambe_es_parcial(rect):
+    ap, _, sap, enviats = rect
+    sap[240] = _albara(docentry=240, docnum=26700240, cancelat=False)
+    assert ap.rectifica_pendents()["rectificats"] == 0 and enviats == []
+
+
+def test_el_nou_complet_tret_dels_palets_rectifica(rect):
+    ap, _, sap, enviats = rect
+    sap[240] = _albara(docentry=240, docnum=26700240, cancelat=False, falta=[
+        {"art_codi": "01010", "art_descrip": "BASE PALET", "comanda": 1, "palet": True, "unitats": 2.0}])
+    assert ap.rectifica_pendents()["rectificats"] == 1
+
+
+def test_si_falla_el_correu_es_torna_a_provar(rect, monkeypatch):
+    ap, pg, _, _ = rect
+    monkeypatch.setattr(ap.notificacions, "enviar_rectificacio", lambda a, n: {"ok": False, "error": "x"})
+    assert ap.rectifica_pendents()["rectificats"] == 0
+    assert pg.files[225]["rectificat_ts"] is None
+
+
+def test_correu_de_rectificacio(monkeypatch):
+    import notificacions as n
+    enviat = {}
+    monkeypatch.setattr(n, "_envia", lambda d, a, c: enviat.update(desti=d, assumpte=a, cos=c) or {"ok": True})
+    monkeypatch.delenv("ALBARANS_PARCIAL_MAIL_TO", raising=False)
+    r = n.enviar_rectificacio(
+        {"docnum": 26700225, "comandes": [26600452], "ts": datetime(2026, 12, 3, 9, 30, tzinfo=timezone.utc)},
+        _albara(docnum=26700240, parcial=False, falta=[]))
+    assert r["ok"] and enviat["desti"] == "farinera@agrienergia.com"
+    assert "complet 26700240" in enviat["assumpte"] and "26700225" in enviat["assumpte"]
+    assert "Rectificació" in enviat["cos"] and "26600452" in enviat["cos"]

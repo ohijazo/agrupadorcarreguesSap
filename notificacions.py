@@ -154,3 +154,50 @@ def enviar_albara_parcial(albara: dict, enviat_per: str) -> dict:
         log.info("Avís d'albarà parcial %s enviat a %s per %s", albara["docnum"], desti, enviat_per)
         return {"ok": True, "destinatari": desti}
     return r
+
+
+def enviar_rectificacio(anterior: dict, nou: dict) -> dict:
+    """Avis que rectifica el d'un albara parcial: `anterior` (fila
+    d'`albarans_notificats`: docnum, ts, comandes) s'ha cancel·lat i `nou`
+    (dict de `dades.sql.albarans`) serveix tota la comanda. Mateix retorn que
+    `enviar_albara_parcial`."""
+    desti = destinatari_parcial()
+    trasllat = nou.get("tipus") == "trasllat"
+    doc = "trasllat" if trasllat else "albarà"
+    base = "sol·licitud de trasllat" if trasllat else "comanda"
+    client = nou.get("cli_nom") or nou.get("cli_codi") or ""
+    carrega = f" (càrrega #{nou['carrega']})" if nou.get("carrega") is not None else ""
+    assumpte = (f"{doc.capitalize()} complet {nou['docnum']} – {client}{carrega}"
+                f" · rectifica l'avís de l'{doc} {anterior['docnum']}")
+    if trasllat:
+        assumpte = assumpte.replace("l'trasllat", "el trasllat")
+    quan = anterior["ts"].astimezone().strftime("%d/%m/%Y a les %H:%M") if anterior.get("ts") else ""
+    comandes = ", ".join(str(c) for c in anterior.get("comandes") or []) or "—"
+    dades = [
+        (f"{doc.capitalize()} nou", str(nou["docnum"])),
+        ("Data", nou.get("data") or ""),
+        ("Client" if not trasllat else "Destí", f"{client} ({nou.get('cli_codi') or ''})"),
+        ("Càrrega", f"#{nou['carrega']}" if nou.get("carrega") is not None else "—"),
+        (base.capitalize(), comandes),
+        (f"{doc.capitalize()} anterior (cancel·lat)", str(anterior["docnum"])),
+    ]
+    taula = "".join(
+        f"<tr><td style='padding:2px 12px 2px 0;color:#4a5568'>{escape(k)}</td>"
+        f"<td style='padding:2px 0;font-weight:600'>{escape(v)}</td></tr>" for k, v in dades)
+    cos = f"""<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1a202c">
+<p style="background:#c6f6d5;padding:8px 12px;border-radius:6px"><b>Rectificació:</b> ja no falta res.</p>
+<p>L'{escape(doc)} <b>{escape(str(anterior['docnum']))}</b>, que es va avisar com a parcial{(' el ' + escape(quan)) if quan else ''},
+s'ha cancel·lat. S'ha fet l'{escape(doc)} <b>{escape(str(nou['docnum']))}</b>, que <b>serveix tota la {escape(base)}</b>.
+Aquest avís rectifica l'anterior.</p>
+<table style="border-collapse:collapse;margin:8px 0 16px">{taula}</table>
+<p style="color:#718096;font-size:12px;margin-top:16px">Avís automàtic de Gestió d'albarans
+(Agrupació de càrregues), {datetime.now():%d/%m/%Y a les %H:%M}.</p>
+</div>"""
+    if trasllat:
+        cos = cos.replace("L'trasllat", "El trasllat").replace("l'trasllat", "el trasllat")
+    r = _envia(desti, assumpte, cos)
+    if r["ok"]:
+        log.info("Rectificació de l'avís de l'albarà %s enviada a %s (nou: %s)",
+                 anterior["docnum"], desti, nou["docnum"])
+        return {"ok": True, "destinatari": desti}
+    return r
