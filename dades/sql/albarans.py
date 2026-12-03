@@ -58,6 +58,25 @@ def llistar_albarans_carregues(carregues: list[int]) -> list[dict]:
     return sorted(albarans, key=lambda a: (a["carrega"], a["docentry"]))
 
 
+_SQL_ALBARA = """
+    SELECT o.DocEntry, o.DocNum, o.DocDate, o.U_SEIOrdCargId AS carrega,
+           RTRIM(o.CardCode) AS cli_codi, RTRIM(o.CardName) AS cli_nom,
+           o.UserSign, RTRIM(u.USER_CODE) AS usuari_nom, o.CreateDate, o.DocTime, o.DocStatus, o.CANCELED
+    FROM   ODLN o WITH (NOLOCK)
+    LEFT   JOIN OUSR u WITH (NOLOCK) ON u.USERID = o.UserSign
+"""
+
+# El "client" d'un trasllat es el magatzem de desti.
+_SQL_TRASLLAT = """
+    SELECT t.DocEntry, t.DocNum, t.DocDate, t.U_SEIOrdCargId AS carrega,
+           RTRIM(t.ToWhsCode) AS cli_codi, RTRIM(w.WhsName) AS cli_nom,
+           t.UserSign, RTRIM(u.USER_CODE) AS usuari_nom, t.CreateDate, t.DocTime, t.DocStatus, t.CANCELED
+    FROM   OWTR t WITH (NOLOCK)
+    LEFT   JOIN OUSR u WITH (NOLOCK) ON u.USERID = t.UserSign
+    LEFT   JOIN OWHS w WITH (NOLOCK) ON w.WhsCode = t.ToWhsCode
+"""
+
+
 def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[dict]:
     """Albarans amb carrega fets pels `usuaris` de SAP (els de l'SGA) amb
     DocDate o CreateDate entre `desde` i `fins`, tots dos inclosos. L'SGA en
@@ -69,11 +88,7 @@ def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[
     conn = connectar()
     try:
         files = conn.execute(f"""
-            SELECT o.DocEntry, o.DocNum, o.DocDate, o.U_SEIOrdCargId AS carrega,
-                   RTRIM(o.CardCode) AS cli_codi, RTRIM(o.CardName) AS cli_nom,
-                   o.UserSign, RTRIM(u.USER_CODE) AS usuari_nom, o.CreateDate, o.DocTime, o.DocStatus, o.CANCELED
-            FROM   ODLN o WITH (NOLOCK)
-            LEFT   JOIN OUSR u WITH (NOLOCK) ON u.USERID = o.UserSign
+            {_SQL_ALBARA}
             WHERE  ((o.DocDate >= ? AND o.DocDate <= ?)
                     OR (o.CreateDate >= ? AND o.CreateDate <= ?))
               AND  o.UserSign IN ({ph})
@@ -86,24 +101,38 @@ def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[
         # magatzem nostre. DocEntry NEGATIU: els d'OWTR i ODLN es repeteixen.
         # El "client" es el magatzem de desti.
         for r in conn.execute(f"""
-            SELECT t.DocEntry, t.DocNum, t.DocDate, t.U_SEIOrdCargId AS carrega,
-                   RTRIM(t.ToWhsCode) AS cli_codi, RTRIM(w.WhsName) AS cli_nom,
-                   t.UserSign, RTRIM(u.USER_CODE) AS usuari_nom, t.CreateDate, t.DocTime, t.DocStatus, t.CANCELED
-            FROM   OWTR t WITH (NOLOCK)
-            LEFT   JOIN OUSR u WITH (NOLOCK) ON u.USERID = t.UserSign
-            LEFT   JOIN OWHS w WITH (NOLOCK) ON w.WhsCode = t.ToWhsCode
+            {_SQL_TRASLLAT}
             WHERE  ((t.DocDate >= ? AND t.DocDate <= ?)
                     OR (t.CreateDate >= ? AND t.CreateDate <= ?))
               AND  t.UserSign IN ({ph})
               AND  t.U_SEIOrdCargId IS NOT NULL
               AND  t.CANCELED <> 'C'
         """, desde, fins, desde, fins, *usuaris).fetchall():
-            albarans.append({**_fila(r), "docentry": -int(r.DocEntry), "tipus": "trasllat"})
+            albarans.append(_fila_trasllat(r))
         _marca_parcials(conn, albarans)
         _marca_cancelats_sap(conn, albarans)
     finally:
         conn.close()
     return sorted(albarans, key=lambda a: (a["data"] or "", abs(a["docentry"])), reverse=True)
+
+
+def parcial_albara(docentry: int) -> dict | None:
+    """Un sol albara (o trasllat, DocEntry negatiu) amb `parcial` i `falta`,
+    llegit ara de SAP, o None si no existeix. Per a l'avis per correu: el que
+    falta es calcula aqui, no es el que diu el navegador."""
+    conn = connectar()
+    try:
+        if docentry < 0:
+            r = conn.execute(f"{_SQL_TRASLLAT} WHERE t.DocEntry = ?", -docentry).fetchone()
+            a = _fila_trasllat(r) if r else None
+        else:
+            r = conn.execute(f"{_SQL_ALBARA} WHERE o.DocEntry = ?", docentry).fetchone()
+            a = _fila(r) if r else None
+        if a:
+            _marca_parcials(conn, [a])
+    finally:
+        conn.close()
+    return a
 
 
 # --- Albarans de granel amb transport propi (rol 'granel') ------------------
@@ -181,10 +210,11 @@ def albarans_granel_propi(docentries: list[int]) -> set[int]:
 _SQL_PARCIALS = """
     SELECT b.DocEntry, RTRIM(r.ItemCode) AS art_codi, RTRIM(r.Dscription) AS art_descrip,
            COALESCE(NULLIF(RTRIM(r.unitMsr), ''), RTRIM(i.SalUnitMsr)) AS unitat,
-           r.Quantity - s.servit AS falta
+           r.Quantity - s.servit AS falta, c.DocNum AS comanda
     FROM   (SELECT DISTINCT DocEntry, BaseEntry FROM {lin} WITH (NOLOCK)
             WHERE  BaseType = {tipus} AND DocEntry IN ({ph})) b
     JOIN   {base} r WITH (NOLOCK) ON r.DocEntry = b.BaseEntry
+    JOIN   {cap_base} c WITH (NOLOCK) ON c.DocEntry = r.DocEntry
     LEFT   JOIN OITM i WITH (NOLOCK) ON i.ItemCode = r.ItemCode
     CROSS  APPLY (SELECT COALESCE(SUM(l.Quantity), 0) AS servit FROM {lin} l WITH (NOLOCK)
                   WHERE  l.DocEntry = b.DocEntry AND l.BaseType = {tipus}
@@ -200,19 +230,21 @@ def _marca_parcials(conn, albarans: list[dict]) -> None:
     for a in albarans:
         a["parcial"] = False
         a["falta"] = []
-    for tipus, lin, base, base_type in (("albara", "DLN1", "RDR1", 17),
-                                         ("trasllat", "WTR1", "WTQ1", OBJ_SOL_TRASLLAT)):
+    for tipus, lin, base, cap_base, base_type in (
+            ("albara", "DLN1", "RDR1", "ORDR", 17),
+            ("trasllat", "WTR1", "WTQ1", "OWTQ", OBJ_SOL_TRASLLAT)):
         per_doc = {abs(a["docentry"]): a for a in albarans if a["tipus"] == tipus}
         ids = sorted(per_doc)
         for n in range(0, len(ids), _TROS):
             tros = ids[n:n + _TROS]
-            sql = _SQL_PARCIALS.format(lin=lin, base=base, tipus=base_type,
+            sql = _SQL_PARCIALS.format(lin=lin, base=base, cap_base=cap_base, tipus=base_type,
                                        ph=",".join(["?"] * len(tros)))
             for r in conn.execute(sql, *tros).fetchall():
                 a = per_doc[int(r.DocEntry)]
                 a["parcial"] = True
                 a["falta"].append({"art_codi": r.art_codi or "",
                                    "art_descrip": (r.art_descrip or "").strip(),
+                                   "comanda": int(r.comanda),
                                    **_quantitat_falta(float(r.falta), r.unitat)})
 
 
@@ -252,6 +284,11 @@ def _marca_cancelats_sap(conn, albarans: list[dict]) -> None:
             for r in conn.execute(sql, *tros).fetchall():
                 if r.nom:
                     per_doc[int(r.DocEntry)]["cancelat_sap"] = r.nom
+
+
+def _fila_trasllat(r) -> dict:
+    # DocEntry NEGATIU: els d'OWTR i ODLN es repeteixen.
+    return {**_fila(r), "docentry": -int(r.DocEntry), "tipus": "trasllat"}
 
 
 def _fila(r) -> dict:

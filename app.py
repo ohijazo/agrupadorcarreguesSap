@@ -27,15 +27,22 @@ from flask import Flask, jsonify, make_response, redirect, render_template, requ
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _carregar_env(path: str) -> None:
+def _carregar_env(path: str, prefix: str = "") -> None:
+    """`prefix`: nomes les claus que comencen aixi (per agafar d'un altre
+    .env nomes el que cal, sense trepitjar la resta)."""
     if not os.path.exists(path):
         return
-    with open(path) as f:
+    try:
+        f = open(path)
+    except OSError:
+        return
+    with f:
         for line in f:
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip())
+                if k.strip().startswith(prefix):
+                    os.environ.setdefault(k.strip(), v.strip())
 
 
 # 1) .env local (si existeix) — pot definir PREPARACIO_PATH i overrides
@@ -48,6 +55,12 @@ _PREP_PATH = os.environ.get("PREPARACIO_PATH", r"P:\preparacioComandesVenda")
 #    (evita duplicar secrets en dos directoris)
 _carregar_env(os.path.join(_PREP_PATH, ".env"))
 
+# 4) Correu (Microsoft Graph): les credencials MAIL_* son a l'app de KAIS
+#    (comandes-venda), com les fa servir el seu mailer. Nomes MAIL_*: la
+#    resta d'aquell .env es de KAIS i trepitjaria la configuracio de SAP.
+_carregar_env(os.path.join(os.environ.get("KAIS_APP_PATH", r"P:\preparacioComandesVenda"), ".env"),
+              prefix="MAIL_")
+
 if _PREP_PATH and os.path.isdir(_PREP_PATH) and _PREP_PATH not in sys.path:
     sys.path.insert(0, _PREP_PATH)
 
@@ -57,7 +70,8 @@ from consultes_carregues import (  # noqa: E402
     FUNCIONS as FUNCIONS_DADES, albarans_granel_propi, cercar_articles, connectar,
     llistar_albarans_dates, llistar_albarans_granel_dates,
     llistar_carregues, llistar_estats_carregues, llistar_pendents_pistolejar,
-    llistar_transportistes, progres_articles_carrega, progres_carregues, resum_carrega,
+    llistar_transportistes, parcial_albara, progres_articles_carrega, progres_carregues,
+    resum_carrega,
 )
 from dades import backend as backend_dades  # noqa: E402
 # Power BI es queda a SQL directe a proposit: pagina fins a 5000 files i per
@@ -82,6 +96,7 @@ import agrupacions_store  # noqa: E402
 import historic_kais  # noqa: E402
 import preparacio_sga  # noqa: E402
 import etiquetes as etiquetes_mod  # noqa: E402
+import notificacions  # noqa: E402
 import operaris_magatzem  # noqa: E402
 
 # --- Logging amb rotació -------------------------------------------------
@@ -867,6 +882,23 @@ def _cancelats_per(docentries: list[int]) -> dict[int, str]:
     return {f["docentry"]: f["operari_nom"] for f in files}
 
 
+def _notificats(docentries: list[int]) -> dict[int, tuple[str, str]]:
+    """Albarans parcials ja notificats per correu: {docentry: (qui, "dd/mm hh:mm")}.
+    Sense PostgreSQL la llista surt igual, sense la marca."""
+    if not docentries:
+        return {}
+    import db
+    try:
+        files = db.fetch_all(
+            "SELECT docentry, enviat_per, ts FROM albarans_notificats WHERE docentry = ANY(%s)",
+            (list(docentries),))
+    except Exception:
+        log.warning("No s'han pogut llegir els albarans notificats", exc_info=True)
+        return {}
+    return {f["docentry"]: (f["enviat_per"], f["ts"].astimezone().strftime("%d/%m %H:%M"))
+            for f in files}
+
+
 def _desa_cancelat(doc_entry: int, docnum: int, operari: str, motiu: str) -> None:
     """Apunta qui ha cancel·lat l'albara. SAP ja l'ha cancel·lat: si falla, nomes avisa."""
     import db
@@ -912,6 +944,10 @@ def api_albarans():
             elif a.get("cancelat_sap"):
                 # Cancel·lat fora de l'app (a SAP o des de l'SGA): l'usuari de SAP.
                 a["cancelat_per"] = f"{a['cancelat_sap']} (SAP)"
+        notificats = _notificats([a["docentry"] for a in albarans if a.get("parcial")])
+        for a in albarans:
+            if a["docentry"] in notificats:
+                a["notificat_per"], a["notificat_ts"] = notificats[a["docentry"]]
         return jsonify({"albarans": albarans, "pdf": bool(_crystal_pdf_url()), "cancelar": cancelar})
     except backend_dades.ERRORS_DADES:
         log.exception("DB error a albarans")
@@ -1126,6 +1162,51 @@ def albarans_pdf():
     audit.log("imprimir_albarans", target=f"{len(docnums)} albarans",
               detall={"docnums": docnums, "docentries": ids})
     return _resposta_pdf(sortida.getvalue(), f"Albarans_{date.today():%Y%m%d}_{len(docnums)}.pdf")
+
+
+@app.route("/api/albarans/<int(signed=True):doc_entry>/notifica-parcial", methods=["POST"])
+@auth.requires_rol("admin", "oficina")
+def notifica_albara_parcial(doc_entry: int):
+    """Avisa per correu (farinera@) que l'albara (o el trasllat, DocEntry
+    negatiu) s'ha fet pero no serveix tota la comanda. Un sol avis per albara:
+    es desa a `albarans_notificats`. El que falta es torna a llegir de SAP."""
+    if not _rate_limit(f"notif_alb:{session.get('user_id') or request.remote_addr}", max_req=10, window_sec=60):
+        return jsonify({"error": "Massa avisos seguits; espera un minut."}), 429
+    enviat_per = session.get("user_name") or session.get("user_username") or "?"
+    import db
+    try:
+        # El lock (el mateix que la cancel·lacio) fa que un doble clic no
+        # enviï dos correus: la segona peticio espera i el troba notificat.
+        with _bloqueig_albara(doc_entry):
+            ja = db.fetch_one(
+                "SELECT enviat_per, ts FROM albarans_notificats WHERE docentry = %s", (doc_entry,))
+            if ja:
+                return jsonify({"error": f"Ja es va notificar el {ja['ts'].astimezone():%d/%m a les %H:%M}"
+                                         f" ({ja['enviat_per']})."}), 409
+            try:
+                a = parcial_albara(doc_entry)
+            except backend_dades.ERRORS_DADES:
+                log.exception("DB error llegint l'albara parcial %s", doc_entry)
+                return _err_db()
+            if a is None:
+                return jsonify({"error": "Aquest albarà no existeix a SAP."}), 404
+            if not a["parcial"]:
+                return jsonify({"error": "Aquest albarà ja serveix tota la comanda: no cal avisar."}), 409
+            r = notificacions.enviar_albara_parcial(a, enviat_per)
+            if not r["ok"]:
+                return jsonify({"error": f"No s'ha pogut enviar el correu: {r['error']}"}), 503
+            db.execute(
+                "INSERT INTO albarans_notificats (docentry, docnum, enviat_per, destinatari) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (docentry) DO NOTHING",
+                (doc_entry, a["docnum"], enviat_per, r["destinatari"]))
+    except Exception:
+        log.exception("Avís d'albarà parcial %s", doc_entry)
+        return _err_genèric()
+    audit.log("notifica_albara_parcial", target=str(a["docnum"]),
+              detall={"docentry": doc_entry, "destinatari": r["destinatari"],
+                      "falta": [f["art_codi"] for f in a["falta"]]})
+    return jsonify({"ok": True, "docnum": a["docnum"], "destinatari": r["destinatari"],
+                    "enviat_per": enviat_per})
 
 
 @app.route("/api/albarans/<int(signed=True):doc_entry>/cancelar", methods=["POST"])

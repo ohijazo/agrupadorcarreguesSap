@@ -159,6 +159,17 @@ CREATE TABLE IF NOT EXISTS albarans_cancelats (
 );
 
 -- ---------------------------------------------------------------------------
+-- Avisos per correu d'albarans parcials (un per albara). Migració 010.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS albarans_notificats (
+    docentry    INTEGER     PRIMARY KEY,
+    docnum      INTEGER     NOT NULL,
+    enviat_per  TEXT        NOT NULL,
+    destinatari TEXT        NOT NULL,
+    ts          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ---------------------------------------------------------------------------
 -- Nota SAP: les taules `kais_carrega_snapshot` i `kais_carrega_override`
 -- que hi ha a la variant KAIS no s'apliquen aqui. SAP B1 no sobreescriu
 -- U_SEIDataS quan la carrega canvia d'estat, aixi que no cal snapshot ni

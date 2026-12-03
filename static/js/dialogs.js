@@ -2,8 +2,9 @@
 // per controls integrats amb l'estil de l'app i que funcionen bé a tablet.
 //
 // API:
-//   await mostrarConfirmacio({titol, missatge, btnOk, btnCancel, tipus})
+//   await mostrarConfirmacio({titol, missatge, btnOk, btnCancel, tipus, btnExtra})
 //       -> Promise<boolean>  (true si Ok, false si Cancel·la o Esc)
+//       Amb `btnExtra` (text) hi ha un tercer botó, que torna "extra".
 //   await mostrarInput({titol, etiqueta, defecte, placeholder, btnOk, btnCancel})
 //       -> Promise<string|null>  (string si Ok amb valor, null si Cancel·la)
 //
@@ -43,6 +44,7 @@ window.mostrarConfirmacio = function mostrarConfirmacio(opts = {}) {
     const btnOk = opts.btnOk || "D'acord";
     const btnCancel = opts.btnCancel || "Cancel·la";
     const tipus = opts.tipus || "primary";  // "primary" | "danger"
+    const btnExtra = opts.btnExtra || "";
 
     return new Promise(resolve => {
         const dlg = _crearDialeg("app-dialog-confirm");
@@ -57,6 +59,7 @@ window.mostrarConfirmacio = function mostrarConfirmacio(opts = {}) {
             </div>
             <footer class="app-dialog-footer">
                 <button type="button" class="btn btn-ghost" data-act="cancel">${_escape(btnCancel)}</button>
+                ${btnExtra ? `<button type="button" class="btn btn-ghost" data-act="extra">${_escape(btnExtra)}</button>` : ""}
                 <button type="button" class="${classeOk}" data-act="ok" autofocus>${_escape(btnOk)}</button>
             </footer>
         `;
@@ -69,6 +72,9 @@ window.mostrarConfirmacio = function mostrarConfirmacio(opts = {}) {
         };
         dlg.querySelectorAll('[data-act="ok"]').forEach(b =>
             b.addEventListener("click", () => fi(true), { once: true })
+        );
+        dlg.querySelectorAll('[data-act="extra"]').forEach(b =>
+            b.addEventListener("click", () => fi("extra"), { once: true })
         );
         dlg.querySelectorAll('[data-act="cancel"]').forEach(b =>
             b.addEventListener("click", () => fi(false), { once: true })

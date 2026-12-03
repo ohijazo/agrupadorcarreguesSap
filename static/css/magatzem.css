@@ -1098,9 +1098,11 @@
 .alb-estat.is-tancat { color: #2a4365; background: #bee3f8; }
 .alb-estat.is-cancelat { color: #9b2c2c; background: #fed7d7; }
 .alb-estat.is-parcial { color: #7b341e; background: #feebc8; }
+.alb-estat.is-notificat { color: #2c5282; background: #e2e8f0; }
 .alb-accions { text-align: right; white-space: nowrap; }
 .alb-accions .btn + .btn { margin-left: .4rem; }
 .alb-pdf,
+.alb-notif,
 .alb-cancel { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
 .alb-cancel { color: #9b2c2c; }
 .alb-cancel:hover:not(:disabled) { background: #fff5f5; border-color: #feb2b2; }

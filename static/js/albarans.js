@@ -86,9 +86,16 @@ function estat(a) {
     const base = a.obert
         ? `<span class="alb-estat is-obert">Obert</span>`
         : `<span class="alb-estat is-tancat">Tancat</span>`;
-    return a.parcial
-        ? `${base} <span class="alb-estat is-parcial" title="No serveix tota la ${esTrasllat(a) ? "sol·licitud de trasllat" : "comanda"}">⚠ Parcial</span>`
-        : base;
+    if (!a.parcial) return base;
+    const notificat = a.notificat_per
+        ? ` <span class="alb-estat is-notificat" title="Avís enviat el ${escA(a.notificat_ts || "")} per ${escA(a.notificat_per)}">✉ Notificat</span>`
+        : "";
+    return `${base} <span class="alb-estat is-parcial" title="No serveix tota la ${esTrasllat(a) ? "sol·licitud de trasllat" : "comanda"}">⚠ Parcial</span>${notificat}`;
+}
+
+// Albarà parcial que encara no s'ha avisat per correu (un sol avís per albarà).
+function notificable(a) {
+    return a.parcial && !a.cancelat && !a.notificat_per && !albState.granel;
 }
 
 // Els trasllats d'estoc (de la càrrega a un altre magatzem nostre) surten
@@ -114,6 +121,11 @@ function pintaFila(a) {
         ? `<a class="btn btn-ghost alb-pdf" href="/albarans/${a.docentry}/pdf" target="_blank" rel="noopener"
               data-docentry="${a.docentry}"
               aria-label="Obre ${escA(nomDoc(a))} en PDF">📄 PDF</a>`
+        : "";
+    const notif = notificable(a)
+        ? `<button type="button" class="btn btn-ghost alb-notif" data-act="notif-alb"
+                   data-docentry="${a.docentry}"
+                   aria-label="Avisa per correu que ${escA(nomDoc(a))} és parcial">✉ Notifica</button>`
         : "";
     const cancel = a.cancelable
         ? `<button type="button" class="btn btn-ghost alb-cancel" data-act="cancel-alb"
@@ -142,7 +154,7 @@ function pintaFila(a) {
             </td>
             <td data-lbl="Usuari" class="alb-usuari">${escA(a.usuari_nom || (a.usuari != null ? `#${a.usuari}` : ""))}</td>
             <td data-lbl="Estat">${estat(a)}</td>
-            <td class="alb-accions">${pdf}${cancel}</td>
+            <td class="alb-accions">${pdf}${notif}${cancel}</td>
         </tr>`;
 }
 
@@ -213,7 +225,8 @@ function urlSeleccionats() {
 }
 
 // Abans d'imprimir: si n'hi ha de parcials (no serveixen tota la comanda),
-// s'avisa i es pot fer enrere. Torna false si l'usuari cancel·la.
+// s'avisa i es pot fer enrere. Torna true per imprimir. Des de l'avís també
+// es pot enviar el correu a farinera@ (i llavors no s'imprimeix).
 async function avisaParcials(docentries) {
     const parcials = albState.albarans.filter(a => docentries.includes(a.docentry) && a.parcial);
     if (!parcials.length) return true;
@@ -221,7 +234,8 @@ async function avisaParcials(docentries) {
         const arts = (a.falta || []).map(f => `· ${f.art_codi} ${f.art_descrip}: falten ${textFalta(f)}`);
         return [`${capitalitza(nomDoc(a))} · ${a.cli_nom || a.cli_codi}`, ...arts].join("\n");
     });
-    return mostrarConfirmacio({
+    const pendents = parcials.filter(notificable);
+    const resp = await mostrarConfirmacio({
         titol: "⚠ Albarà parcial",
         missatge: (parcials.length === 1
             ? "Compte: aquest albarà no serveix tota la comanda."
@@ -229,7 +243,32 @@ async function avisaParcials(docentries) {
             + "\n\n" + linies.join("\n\n"),
         btnOk: "Imprimeix igualment",
         btnCancel: "Torna",
+        btnExtra: pendents.length === 1 ? "✉ Envia notificació"
+            : pendents.length > 1 ? `✉ Envia ${pendents.length} notificacions` : "",
     });
+    if (resp === "extra") {
+        await notifica(pendents);
+        return false;
+    }
+    return resp === true;
+}
+
+// Avís per correu a farinera@ de cada albarà parcial (el servidor torna a
+// mirar què hi falta). Després es refresca la llista per marcar-los.
+async function notifica(albarans) {
+    let ok = 0;
+    for (const a of albarans) {
+        try {
+            const j = await fetchJ(`/api/albarans/${encodeURIComponent(a.docentry)}/notifica-parcial`,
+                                   { method: "POST" });
+            ok++;
+            if (albarans.length === 1) toast("success", `Avís de ${nomDoc(a)} enviat a ${j.destinatari}`);
+        } catch (e) {
+            toast("error", `${capitalitza(nomDoc(a))}: ${e.message}`);
+        }
+    }
+    if (albarans.length > 1 && ok) toast("success", `${ok} avisos enviats a farinera@agrienergia.com`);
+    refrescar();
 }
 
 const fmtQ = new Intl.NumberFormat("ca-ES", { maximumFractionDigits: 1 });
@@ -338,6 +377,7 @@ async function refrescar() {
         if (num !== albState.peticio) return;
         albState.albarans = j.albarans || [];
         albState.pdf = !!j.pdf;
+        albState.granel = !!j.granel;   // el rol 'granel' no pot enviar avisos
         // La selecció es manté pels albarans que encara hi són i es poden imprimir.
         const ara = new Set(albState.albarans.filter(imprimible).map(a => a.docentry));
         for (const d of [...albState.sel]) if (!ara.has(d)) albState.sel.delete(d);
@@ -431,6 +471,13 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("alb-files").addEventListener("click", async ev => {
         const btn = ev.target.closest('[data-act="cancel-alb"]');
         if (btn && !btn.disabled) cancelaAlbara(btn);
+        const nb = ev.target.closest('[data-act="notif-alb"]');
+        const na = nb && albState.albarans.find(x => x.docentry === Number(nb.dataset.docentry));
+        if (na && !nb.disabled) {
+            nb.disabled = true;
+            nb.textContent = "Enviant…";
+            notifica([na]);
+        }
         // El PDF d'un albarà parcial: primer l'avís.
         const pdf = ev.target.closest("a.alb-pdf");
         const a = pdf && albState.albarans.find(x => x.docentry === Number(pdf.dataset.docentry));

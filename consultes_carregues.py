@@ -167,6 +167,12 @@ def llistar_albarans_granel_dates(*args, **kwargs):
                        None, *args, **kwargs)
 
 
+# Nomes SQL: l'avis per correu d'un albara parcial.
+def parcial_albara(*args, **kwargs):
+    return _b.despatxa("parcial_albara", _sql_alb.parcial_albara,
+                       None, *args, **kwargs)
+
+
 def albarans_granel_propi(*args, **kwargs):
     return _b.despatxa("albarans_granel_propi", _sql_alb.albarans_granel_propi,
                        None, *args, **kwargs)
