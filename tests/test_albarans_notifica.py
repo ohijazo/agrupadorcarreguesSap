@@ -188,3 +188,11 @@ def test_sense_credencials_no_llença(monkeypatch):
     monkeypatch.setattr(n, "_token", {"valor": None, "caduca": 0.0})
     r = n.enviar_albara_parcial(_albara(), "Joan")
     assert r["ok"] is False and "credencials" in r["error"]
+
+
+def test_sacs_que_falten_sempre_sencers():
+    from dades.sql.albarans import _quantitat_falta as q
+    assert q(998.0, "S25") == {"sacs": 40, "kg": 998.0}
+    assert q(1000.0, "S25KG") == {"sacs": 40, "kg": 1000.0}
+    assert q(10.0, "S25") == {"kg": 10.0}   # menys de mig sac: nomes kg
+    assert q(2.0, "UNI") == {"unitats": 2.0}

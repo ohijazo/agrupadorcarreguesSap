@@ -255,8 +255,13 @@ def _quantitat_falta(quan: float, unitat: str | None) -> dict:
     u = (unitat or "").strip().upper()
     m = re.fullmatch(r"S(\d+(?:[.,]\d+)?)(?:KG)?", u)
     kg_sac = float(m.group(1).replace(",", ".")) if m else 0
+    # Els sacs son sempre sencers: s'arrodoneix (com `_sacs_trasllat`). Menys
+    # de mig sac no es un sac: llavors nomes els kg.
+    sacs = int(round(quan / kg_sac)) if kg_sac > 0 else 0
+    if sacs >= 1:
+        return {"sacs": sacs, "kg": round(quan, 2)}
     if kg_sac > 0:
-        return {"sacs": round(quan / kg_sac, 1), "kg": round(quan, 2)}
+        return {"kg": round(quan, 2)}
     if u in ("", "GRA", "KG", "KGS"):
         return {"kg": round(quan, 2)}
     return {"unitats": round(quan, 2)}
