@@ -249,9 +249,15 @@
     // Càrregues de PRATS: quan a la mateixa data i hora de càrrega n'hi ha
     // diverses amb "PRATS" al nom, només es mostra la que agrupa més d'una
     // comanda i porta "COMANDES" al nom. Si cap no ho compleix, surten totes.
+    // Les que porten kg propis no s'amaguen mai: una comanda només pot ser a
+    // una càrrega, així que no són duplicats de l'agrupada (la 154 i la 203,
+    // "AF COMANDES PRATS", de l'01 i el 02/12/2026, s'enduien 627 kg servits).
+    // Les de KAIS i el backend SL no porten kg_calendari: hi val la regla d'abans.
     function filtraPrats(items) {
         const teMot = (c, mot) => (c.car_descripcion || "").toUpperCase().includes(mot);
         const esAgrupada = (c) => teMot(c, "COMANDES") && (Number(c.num_comandes) || 0) > 1;
+        const esAmagable = (c) => !esAgrupada(c)
+            && (c.kg_calendari === undefined || (Number(c.kg_calendari) || 0) <= 0);
         const grups = new Map();   // "data|hora" -> càrregues PRATS
         for (const c of items) {
             if (!teMot(c, "PRATS")) continue;
@@ -262,7 +268,7 @@
         const amagades = new Set();
         for (const grup of grups.values()) {
             if (grup.length < 2 || !grup.some(esAgrupada)) continue;
-            for (const c of grup) if (!esAgrupada(c)) amagades.add(c);
+            for (const c of grup) if (esAmagable(c)) amagades.add(c);
         }
         return amagades.size ? items.filter(c => !amagades.has(c)) : items;
     }
