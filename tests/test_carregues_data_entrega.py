@@ -33,7 +33,8 @@ def test_sql_branca_d_entrega_i_parentesis(monkeypatch):
         U_SEIDataT=None, U_SEIHoraT=None, plan_DataS=None, plan_HoraS=None,
         U_SEIEstado="P", tra_codi="138",
         transportista_nom=NOMS["138"], matricula="", U_SEIPesoC=0, observacions="", ruta="",
-        palletitzable=False, is_granel=False, kg_total=0, num_comandes=0)
+        palletitzable=False, is_granel=False, kg_total=0, kg_calendari=0,
+        nomes_fora_calendari=False, num_comandes=0)
 
     class Conn:
         def execute(self, s, *params):
@@ -95,7 +96,8 @@ def test_sql_carrega_sortida_es_queda_al_dia_planificat(monkeypatch):
         U_SEIDataS=datetime(2026, 11, 24), U_SEIHoraS=1151, U_SEIDataE=datetime(2026, 11, 23),
         U_SEIDataT=None, U_SEIHoraT=None, plan_DataS=datetime(2026, 11, 23), plan_HoraS=800,
         U_SEIEstado="S", tra_codi="064", transportista_nom=NOMS["064"], matricula="", U_SEIPesoC=0,
-        observacions="", ruta="", palletitzable=True, is_granel=False, kg_total=0, num_comandes=0)
+        observacions="", ruta="", palletitzable=True, is_granel=False, kg_total=0, kg_calendari=0,
+        nomes_fora_calendari=False, num_comandes=0)
 
     class Conn:
         def execute(self, s, *params):

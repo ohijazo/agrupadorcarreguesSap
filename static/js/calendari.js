@@ -102,8 +102,10 @@
         return c.car_fecsalida;
     }
 
+    // kg_calendari no compta els articles que no són venda (el 30000 de
+    // Prats Brasó). Les càrregues de KAIS i el backend SL no el porten.
     function kgDeCarrega(c) {
-        const k = Number(c.kg_total) || 0;
+        const k = Number(c.kg_calendari !== undefined ? c.kg_calendari : c.kg_total) || 0;
         if (k > 0) return k;
         const t = Number(c.car_pesoteorico) || 0;
         if (t > 0) return t;
@@ -266,7 +268,8 @@
     }
 
     function agruparPerDia(items) {
-        items = filtraPrats(items);
+        // Càrregues que només porten articles que no es compten (i palets).
+        items = filtraPrats(items.filter(c => !c.nomes_fora_calendari));
         const perDia = new Map();
         for (const c of items) {
             const d = dataCalendari(c);

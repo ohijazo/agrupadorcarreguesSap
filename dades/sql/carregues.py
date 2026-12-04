@@ -68,6 +68,56 @@ _DATA_SORTIDA = "COALESCE(p.DataS, h.U_SEIDataS, h.CreateDate)"
 
 _SQL_TRANSP_PER_ENTREGA = "t.Name LIKE 'AGRI%' OR t.Name LIKE 'M% SOLEDAD L%PEZ%'"
 
+# Articles que viatgen a les carregues pero el calendari no ha de sumar.
+# 30000 = FARINA de Prats Brasó: no es venda, i Analitza tampoc la compta
+# (GAPI07, cfg.settings.EXCLUDED_ITEMS). Decidit l'Oscar, 04/12/2026.
+_ARTICLES_FORA_CALENDARI = ("30000",)
+
+
+def _sql_llista(codis: tuple[str, ...]) -> str:
+    return ",".join("'" + c.replace("'", "''") + "'" for c in codis)
+
+
+def _kg_carrega_sql(excloure: tuple[str, ...]) -> str:
+    """Kg d'una carrega (alias `h`): per comanda, els de l'albara si n'hi ha.
+
+    Els articles d'`excloure` sumen 0 pero la linia es mante: un albara que
+    nomes porti articles exclosos continua substituint els kg de la comanda.
+    """
+    def qty(alias: str) -> str:
+        if not excloure:
+            return f"{alias}.Quantity"
+        return (f"CASE WHEN {alias}.ItemCode IN ({_sql_llista(excloure)}) "
+                f"THEN 0 ELSE {alias}.Quantity END")
+
+    return f"""
+        ISNULL((
+            SELECT SUM(COALESCE(a4.kg, r4.kg))
+            FROM   (SELECT o4.DocEntry, SUM({qty('l4')}) AS kg
+                    FROM   ORDR o4 WITH (NOLOCK)
+                    JOIN   RDR1 l4 WITH (NOLOCK) ON l4.DocEntry = o4.DocEntry
+                    WHERE  o4.U_SEIOrdCargId = h.DocEntry
+                    GROUP  BY o4.DocEntry) r4
+            OUTER  APPLY (SELECT SUM({qty('d4')}) AS kg
+                          FROM   DLN1 d4 WITH (NOLOCK)
+                          JOIN   ODLN n4 WITH (NOLOCK) ON n4.DocEntry = d4.DocEntry
+                          WHERE  d4.BaseType = 17 AND d4.BaseEntry = r4.DocEntry
+                            AND  n4.CANCELED = 'N') a4
+        ), 0) + ISNULL((
+            SELECT SUM(COALESCE(t4.kg, q4.kg))
+            FROM   (SELECT w4.DocEntry, SUM({qty('m4')}) AS kg
+                    FROM   OWTQ w4 WITH (NOLOCK)
+                    JOIN   WTQ1 m4 WITH (NOLOCK) ON m4.DocEntry = w4.DocEntry
+                    WHERE  w4.U_SEIOrdCargId = h.DocEntry
+                    GROUP  BY w4.DocEntry) q4
+            OUTER  APPLY (SELECT SUM({qty('x4')}) AS kg
+                          FROM   WTR1 x4 WITH (NOLOCK)
+                          JOIN   OWTR y4 WITH (NOLOCK) ON y4.DocEntry = x4.DocEntry
+                          WHERE  x4.BaseType = 1250000001 AND x4.BaseEntry = q4.DocEntry
+                            AND  y4.CANCELED = 'N') t4
+        ), 0)
+    """
+
 
 def connectar():
     """Obre una connexio SQL a SAP B1. Read-only + timeout 15s."""
@@ -262,32 +312,34 @@ def llistar_carregues(
     # Kg de la carrega: per a cada comanda (o sol·licitud de trasllat), els
     # de l'albara (o trasllat) si ja n'hi ha de no cancel·lats; si no, els de
     # la comanda. En fer l'albara els kg poden variar respecte la comanda.
-    kg_total_sql = """
-        ISNULL((
-            SELECT SUM(COALESCE(a4.kg, r4.kg))
-            FROM   (SELECT o4.DocEntry, SUM(l4.Quantity) AS kg
-                    FROM   ORDR o4 WITH (NOLOCK)
-                    JOIN   RDR1 l4 WITH (NOLOCK) ON l4.DocEntry = o4.DocEntry
-                    WHERE  o4.U_SEIOrdCargId = h.DocEntry
-                    GROUP  BY o4.DocEntry) r4
-            OUTER  APPLY (SELECT SUM(d4.Quantity) AS kg
-                          FROM   DLN1 d4 WITH (NOLOCK)
-                          JOIN   ODLN n4 WITH (NOLOCK) ON n4.DocEntry = d4.DocEntry
-                          WHERE  d4.BaseType = 17 AND d4.BaseEntry = r4.DocEntry
-                            AND  n4.CANCELED = 'N') a4
-        ), 0) + ISNULL((
-            SELECT SUM(COALESCE(t4.kg, q4.kg))
-            FROM   (SELECT w4.DocEntry, SUM(m4.Quantity) AS kg
-                    FROM   OWTQ w4 WITH (NOLOCK)
-                    JOIN   WTQ1 m4 WITH (NOLOCK) ON m4.DocEntry = w4.DocEntry
-                    WHERE  w4.U_SEIOrdCargId = h.DocEntry
-                    GROUP  BY w4.DocEntry) q4
-            OUTER  APPLY (SELECT SUM(x4.Quantity) AS kg
-                          FROM   WTR1 x4 WITH (NOLOCK)
-                          JOIN   OWTR y4 WITH (NOLOCK) ON y4.DocEntry = x4.DocEntry
-                          WHERE  x4.BaseType = 1250000001 AND x4.BaseEntry = q4.DocEntry
-                            AND  y4.CANCELED = 'N') t4
-        ), 0)
+    # `kg_total` son els kg reals del camio (agrupacio, Power BI, validador);
+    # `kg_calendari` no compta els articles que el calendari no ha de sumar.
+    kg_total_sql = _kg_carrega_sql(excloure=())
+    kg_calendari_sql = _kg_carrega_sql(excloure=_ARTICLES_FORA_CALENDARI)
+    # Carrega que nomes porta articles de fora del calendari (i palets): el
+    # calendari no la pinta. La 12 del 23/11/2026 era 30000 + 12 palets.
+    nomes_fora_calendari_sql = f"""
+        EXISTS (
+            SELECT 1
+            FROM   ORDR o6 WITH (NOLOCK)
+            JOIN   RDR1 l6 WITH (NOLOCK) ON l6.DocEntry = o6.DocEntry
+            WHERE  o6.U_SEIOrdCargId = h.DocEntry
+              AND  l6.ItemCode IN ({_sql_llista(_ARTICLES_FORA_CALENDARI)})
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM   ORDR o7 WITH (NOLOCK)
+            JOIN   RDR1 l7 WITH (NOLOCK) ON l7.DocEntry = o7.DocEntry
+            JOIN   OITM i7 WITH (NOLOCK) ON i7.ItemCode = l7.ItemCode
+            WHERE  o7.U_SEIOrdCargId = h.DocEntry
+              AND  l7.ItemCode NOT IN ({_sql_llista(_ARTICLES_FORA_CALENDARI)})
+              AND  RTRIM(ISNULL(i7.SalUnitMsr, '')) <> 'UNI'
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM   OWTQ q7 WITH (NOLOCK)
+            WHERE  q7.U_SEIOrdCargId = h.DocEntry
+        )
     """
     num_comandes_sql = """
         ISNULL((
@@ -303,7 +355,8 @@ def llistar_carregues(
 
     if not derivats:
         exists_palletizable_sql = exists_granel_sql = "1 = 0"
-        kg_total_sql = num_comandes_sql = "0"
+        kg_total_sql = kg_calendari_sql = num_comandes_sql = "0"
+        nomes_fora_calendari_sql = "1 = 0"
 
     sql_items = f"""
         SELECT h.DocEntry, h.DocNum, h.Series, h.CreateDate,
@@ -319,6 +372,8 @@ def llistar_carregues(
                CAST(CASE WHEN {exists_palletizable_sql} THEN 1 ELSE 0 END AS BIT) AS palletitzable,
                CAST(CASE WHEN {exists_granel_sql} THEN 1 ELSE 0 END AS BIT) AS is_granel,
                {kg_total_sql} AS kg_total,
+               {kg_calendari_sql} AS kg_calendari,
+               CAST(CASE WHEN {nomes_fora_calendari_sql} THEN 1 ELSE 0 END AS BIT) AS nomes_fora_calendari,
                {num_comandes_sql} AS num_comandes
         FROM   [@SEI_ORDENCARGA] h WITH (NOLOCK)
         LEFT   JOIN [@SEITRANSPORTEF] t WITH (NOLOCK)
@@ -381,6 +436,8 @@ def llistar_carregues(
             "palletitzable": bool(r.palletitzable),
             "is_granel": bool(r.is_granel),
             "kg_total": float(r.kg_total) if r.kg_total is not None else 0.0,
+            "kg_calendari": float(r.kg_calendari) if r.kg_calendari is not None else 0.0,
+            "nomes_fora_calendari": bool(r.nomes_fora_calendari),
             "num_comandes": int(r.num_comandes) if r.num_comandes is not None else 0,
         })
     return {"items": items, "total": int(total), "limit": limit, "offset": offset}
