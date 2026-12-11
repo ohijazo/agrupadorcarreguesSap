@@ -1,7 +1,7 @@
 // =====================================================================
 // Calendari mensual de càrregues
-// Grid de Dilluns a Divendres. Les columnes de Dissabte i Diumenge només
-// surten si hi ha alguna càrrega aquell dia de la setmana als dies visibles.
+// Grid de Dilluns a Divendres. Les càrregues de DS/DG es mostren al
+// divendres anterior (és quan es preparen), marcades amb l'etiqueta "DS/DG".
 // Click sobre una càrrega → obre dialog modal amb el detall.
 // =====================================================================
 (function () {
@@ -47,8 +47,9 @@
     }
 
     function rangMesVisible(any, mes) {
-        // Sempre 6 setmanes (42 dies). Fetch-egem la setmana sencera; les
-        // columnes de DS/DG només es pinten si hi ha càrregues aquests dies.
+        // Sempre 6 setmanes (42 dies). El grid només renderitza Dl-Dv,
+        // però fetch-egem dades de la setmana sencera per detectar càrregues
+        // a DS/DG i mostrar-les al divendres anterior.
         const primer = ferDataLocal(any, mes, 1);
         const inici = new Date(primer);
         inici.setDate(primer.getDate() - diaSetmana(primer));
@@ -115,7 +116,6 @@
     // Estat
     // ---------------------------------------------------------------
     const DIES_CURT = ["Dl", "Dt", "Dc", "Dj", "Dv", "Ds", "Dg"];
-    const DIES_LLARG = ["Dilluns", "Dimarts", "Dimecres", "Dijous", "Divendres", "Dissabte", "Diumenge"];
 
     // Paleta de colors per transportista (10 colors distints + gris "altres").
     // Triats per ser distingibles entre ells i no xocar amb el blau primari
@@ -139,10 +139,6 @@
         mes: 0,
         diaInici: null,        // primer dilluns visible
         diaFi: null,           // últim diumenge visible
-        // Hi ha càrregues en dissabte / diumenge als dies visibles (sense
-        // filtres, perquè les columnes no canviïn mentre es cerca).
-        ambDissabte: false,
-        ambDiumenge: false,
         carreguesPerDiaTotes: new Map(),  // isoDate -> Carrega[]   (totes, sense filtre)
         carreguesPerDia: new Map(),       // isoDate -> Carrega[]   (filtrades per `cercaText`)
         totalsCount: 0,
@@ -243,7 +239,6 @@
             err.textContent = `No s'ha pogut carregar el calendari: ${e.message}`;
             err.hidden = false;
             state.carreguesPerDia.clear();
-            state.ambDissabte = state.ambDiumenge = false;
             renderGrid();
         } finally {
             if (state.abortCtrl === ctrl) state.abortCtrl = null;
@@ -282,24 +277,25 @@
         // Càrregues que només porten articles que no es compten (i palets).
         items = filtraPrats(items.filter(c => !c.nomes_fora_calendari));
         const perDia = new Map();
-        const desde = isoLocal(state.diaInici);
-        const fins = isoLocal(state.diaFi);
-        let ambDissabte = false, ambDiumenge = false;
         for (const c of items) {
             const d = dataCalendari(c);
             if (!d) continue;
             const key = String(d).slice(0, 10);
-            if (key >= desde && key <= fins) {
-                const [yy, mm, dd] = key.split("-").map(Number);
-                const ws = diaSetmana(new Date(yy, mm - 1, dd));
-                if (ws === 5) ambDissabte = true;
-                if (ws === 6) ambDiumenge = true;
+            const [yy, mm, dd] = key.split("-").map(Number);
+            const data = new Date(yy, mm - 1, dd);
+            const ws = diaSetmana(data);
+            let keyCela = key;
+            if (ws >= 5) {
+                // DS/DG → es mostra al divendres anterior (quan es prepara).
+                // Guardem la data real per a l'etiqueta i les estadístiques.
+                const divendres = new Date(yy, mm - 1, dd - (ws - 4));
+                keyCela = isoLocal(divendres);
+                c._dataReal = key;
+                c._wsReal = ws;
             }
-            if (!perDia.has(key)) perDia.set(key, []);
-            perDia.get(key).push(c);
+            if (!perDia.has(keyCela)) perDia.set(keyCela, []);
+            perDia.get(keyCela).push(c);
         }
-        state.ambDissabte = ambDissabte;
-        state.ambDiumenge = ambDiumenge;
         // Ordenació dins d'un mateix dia: 4 blocs (rangSort definit a nivell
         // de mòdul) i, dins de cada bloc, ordre per kg total descendent.
         function compararDins(a, b) {
@@ -370,14 +366,16 @@
         const matchTra = (c) => !traF || (c.tra_codi || "") === traF;
         // Setmana actual (dilluns ISO) per al KPI "aquesta setmana"
         const dillunsAvuiIso = isoLocal(dilluns(new Date()));
+        // Filtra Dl-Dv
         const perDia = new Map();
         let nMes = 0, kgMes = 0, nSetmana = 0, nGranel = 0;
         for (const [key, arr] of state.carreguesPerDiaTotes) {
             const filtrats = arr.filter(c => matchTra(c) && (!q || carregaCoincideix(c, q)));
             if (filtrats.length > 0) perDia.set(key, filtrats);
-            // Stats: només càrregues del mes actual.
+            // Stats: només càrregues del mes actual, per data real (una
+            // càrrega de DS/DG compta al seu mes encara que surti al divendres).
             for (const c of filtrats) {
-                const [yy, mm, dd] = key.split("-").map(Number);
+                const [yy, mm, dd] = (c._dataReal || key).split("-").map(Number);
                 if (yy !== state.any_ || mm !== state.mes) continue;
                 nMes++;
                 kgMes += kgDeCarrega(c);
@@ -468,34 +466,18 @@
         $("#cal-avui").classList.toggle("is-prominent", !auMesActual);
     }
 
-    // Dl-Dv sempre; DS i DG només si hi ha càrregues aquell dia.
-    function diaVisible(ws) {
-        return ws < 5 || (ws === 5 && state.ambDissabte) || (ws === 6 && state.ambDiumenge);
-    }
-
-    function renderCapcalera() {
-        const head = $(".cal-grid-head");
-        const dies = [0, 1, 2, 3, 4, 5, 6].filter(diaVisible);
-        head.innerHTML = dies.map(ws =>
-            `<div><span class="cal-d-long">${DIES_LLARG[ws]}</span><span class="cal-d-short">${DIES_CURT[ws]}</span></div>`
-        ).join("");
-        head.style.setProperty("--cal-cols", dies.length);
-        $("#cal-grid").style.setProperty("--cal-cols", dies.length);
-    }
-
     function renderGrid() {
         const grid = $("#cal-grid");
         const avuiIso = isoLocal(new Date());
         const avuiSetmanaIso = isoLocal(dilluns(new Date()));
         const frag = document.createDocumentFragment();
         let primeraCelaSetmanaActual = null;
-        renderCapcalera();
 
-        // 6 setmanes × 5, 6 o 7 dies.
+        // 6 setmanes × 5 dies = 30 cel·les (només Dl-Dv).
         let d = new Date(state.diaInici);
         for (let i = 0; i < 42; i++) {
             const ws = diaSetmana(d);
-            if (diaVisible(ws)) {
+            if (ws < 5) {  // dilluns(0) a divendres(4) — saltem DS/DG
                 const iso = isoLocal(d);
                 const mesActual = (d.getMonth() + 1 === state.mes && d.getFullYear() === state.any_);
                 const isToday = iso === avuiIso;
@@ -528,6 +510,16 @@
                     badge.innerHTML = `<span class="cal-cell-ico" aria-hidden="true">📦</span>${llista.length}`;
                     badge.title = `${llista.length} càrregues`;
                     head.appendChild(badge);
+
+                    // Indicador de càrregues de cap de setmana portades a aquest divendres
+                    const nCs = llista.filter(c => c._wsReal != null).length;
+                    if (nCs > 0) {
+                        const cs = document.createElement("span");
+                        cs.className = "cal-cell-cs";
+                        cs.textContent = `+${nCs} DS/DG`;
+                        cs.title = `${nCs} càrregues de dissabte/diumenge que es preparen aquest divendres`;
+                        head.appendChild(cs);
+                    }
 
                     // Kg totals a la capçalera (al costat del badge, amb icona ⚖)
                     const sumKg = llista.reduce((acc, c) => acc + kgDeCarrega(c), 0);
@@ -791,6 +783,17 @@
 
         const nom = (c.car_descripcion || "").trim() || c.carrega_id || "—";
         const kg = kgDeCarrega(c);
+
+        if (c._wsReal != null) {
+            // Càrrega de DS/DG mostrada al divendres anterior
+            li.classList.add("is-capsetmana");
+            const [, mm, dd] = c._dataReal.split("-").map(Number);
+            const tagCs = document.createElement("span");
+            tagCs.className = "cal-evt-cs";
+            tagCs.textContent = `${DIES_CURT[c._wsReal]} ${dd}`;
+            tagCs.title = `Càrrega de ${c._wsReal === 5 ? "dissabte" : "diumenge"} ${dd}/${mm} — es prepara divendres`;
+            li.appendChild(tagCs);
+        }
 
         if (c.is_granel) {
             const tag = document.createElement("span");
