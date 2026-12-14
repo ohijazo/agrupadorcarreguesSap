@@ -401,7 +401,8 @@ def resum_carrega(eje: str, sca: str, car: str) -> dict:
 # Layer torna les 40 propietats de l'entitat.
 _CAMPS_CAPCALERA = (
     "DocEntry,DocNum,Series,CreateDate,U_SEINomCarg,U_SEIDataS,U_SEIHoraS,"
-    "U_SEIDataE,U_SEIEstado,U_SEITransp,U_SEIMatric,U_SEIPesoC,U_SEIComent"
+    "U_SEIDataE,U_SEIEstado,U_SEITransp,U_SEIMatric,U_SEIPesoC,U_SEIComent,"
+    "U_SEIAlmacen"
 )
 
 # Transportistes que el calendari pinta el dia d'entrega (excepcio de KAIS).
@@ -590,6 +591,7 @@ def llistar_carregues(
             "car_pesoteorico": 0.0,
             # El SQL fa CAST(... AS varchar(500)): les observacions es trunquen.
             "car_observaciones": str(coment)[:500].strip(),
+            "car_magatzem": (h.get("U_SEIAlmacen") or "").strip(),
             "palletitzable": bool(d["palletitzable"]),
             "is_granel": bool(d["is_granel"]),
             "kg_total": float(d["kg_total"]),

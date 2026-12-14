@@ -369,6 +369,7 @@ def llistar_carregues(
                h.U_SEIPesoC,
                CAST(h.U_SEIComent AS varchar(500)) AS observacions,
                RTRIM(h.U_SEIRuta) AS ruta,
+               CAST(h.U_SEIAlmacen AS nvarchar(8)) AS magatzem,
                CAST(CASE WHEN {exists_palletizable_sql} THEN 1 ELSE 0 END AS BIT) AS palletitzable,
                CAST(CASE WHEN {exists_granel_sql} THEN 1 ELSE 0 END AS BIT) AS is_granel,
                {kg_total_sql} AS kg_total,
@@ -433,6 +434,8 @@ def llistar_carregues(
             "car_pesonetocarga": float(r.U_SEIPesoC) if r.U_SEIPesoC is not None else 0.0,
             "car_pesoteorico": 0.0,
             "car_observaciones": (r.observacions or "").strip(),
+            # Magatzem on es carrega (no el de desti dels trasllats).
+            "car_magatzem": (r.magatzem or "").strip(),
             "palletitzable": bool(r.palletitzable),
             "is_granel": bool(r.is_granel),
             "kg_total": float(r.kg_total) if r.kg_total is not None else 0.0,
