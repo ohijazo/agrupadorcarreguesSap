@@ -73,6 +73,11 @@ _SQL_TRANSP_PER_ENTREGA = "t.Name LIKE 'AGRI%' OR t.Name LIKE 'M% SOLEDAD L%PEZ%
 # (GAPI07, cfg.settings.EXCLUDED_ITEMS). Decidit l'Oscar, 04/12/2026.
 _ARTICLES_FORA_CALENDARI = ("30000",)
 
+# Magatzems d'on surten carregues que el calendari no pinta. 14 = TISA
+# Logistics: les comandes que hi carreguen (RDR1.WhsCode) no son de fabrica.
+# Els trasllats 01 -> 14 si que surten. Decidit l'Oscar, 14/12/2026.
+_MAGATZEMS_FORA_CALENDARI = ("14",)
+
 
 def _sql_llista(codis: tuple[str, ...]) -> str:
     return ",".join("'" + c.replace("'", "''") + "'" for c in codis)
@@ -341,6 +346,35 @@ def llistar_carregues(
             WHERE  q7.U_SEIOrdCargId = h.DocEntry
         )
     """
+    # Carrega d'un magatzem de fora del calendari: comandes d'aquell magatzem
+    # i, de la resta, nomes palets. La 277 (15/12/2026) porta sacs del 14 i
+    # un palet de l'01. Sense trasllats, que son els que han de sortir.
+    magatzem_fora_calendari_sql = f"""
+        EXISTS (
+            SELECT 1
+            FROM   ORDR o8 WITH (NOLOCK)
+            JOIN   RDR1 l8 WITH (NOLOCK) ON l8.DocEntry = o8.DocEntry
+            WHERE  o8.U_SEIOrdCargId = h.DocEntry
+              AND  l8.WhsCode IN ({_sql_llista(_MAGATZEMS_FORA_CALENDARI)})
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM   ORDR o9 WITH (NOLOCK)
+            JOIN   RDR1 l9 WITH (NOLOCK) ON l9.DocEntry = o9.DocEntry
+            JOIN   OITM i9 WITH (NOLOCK) ON i9.ItemCode = l9.ItemCode
+            WHERE  o9.U_SEIOrdCargId = h.DocEntry
+              AND  l9.WhsCode NOT IN ({_sql_llista(_MAGATZEMS_FORA_CALENDARI)})
+              AND  RTRIM(ISNULL(i9.SalUnitMsr, '')) <> 'UNI'
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM   OWTQ q9 WITH (NOLOCK)
+            WHERE  q9.U_SEIOrdCargId = h.DocEntry
+        )
+    """
+    # El calendari no pinta cap de les dues.
+    nomes_fora_calendari_sql = (f"({nomes_fora_calendari_sql}) "
+                                f"OR ({magatzem_fora_calendari_sql})")
     num_comandes_sql = """
         ISNULL((
             SELECT COUNT(DISTINCT o5.DocEntry)
@@ -369,7 +403,6 @@ def llistar_carregues(
                h.U_SEIPesoC,
                CAST(h.U_SEIComent AS varchar(500)) AS observacions,
                RTRIM(h.U_SEIRuta) AS ruta,
-               CAST(h.U_SEIAlmacen AS nvarchar(8)) AS magatzem,
                CAST(CASE WHEN {exists_palletizable_sql} THEN 1 ELSE 0 END AS BIT) AS palletitzable,
                CAST(CASE WHEN {exists_granel_sql} THEN 1 ELSE 0 END AS BIT) AS is_granel,
                {kg_total_sql} AS kg_total,
@@ -434,8 +467,6 @@ def llistar_carregues(
             "car_pesonetocarga": float(r.U_SEIPesoC) if r.U_SEIPesoC is not None else 0.0,
             "car_pesoteorico": 0.0,
             "car_observaciones": (r.observacions or "").strip(),
-            # Magatzem on es carrega (no el de desti dels trasllats).
-            "car_magatzem": (r.magatzem or "").strip(),
             "palletitzable": bool(r.palletitzable),
             "is_granel": bool(r.is_granel),
             "kg_total": float(r.kg_total) if r.kg_total is not None else 0.0,

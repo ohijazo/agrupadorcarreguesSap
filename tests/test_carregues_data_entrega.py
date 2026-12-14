@@ -32,7 +32,7 @@ def test_sql_branca_d_entrega_i_parentesis(monkeypatch):
         U_SEIDataS=datetime(2026, 11, 23), U_SEIHoraS=2000, U_SEIDataE=datetime(2026, 11, 24),
         U_SEIDataT=None, U_SEIHoraT=None, plan_DataS=None, plan_HoraS=None,
         U_SEIEstado="P", tra_codi="138",
-        transportista_nom=NOMS["138"], matricula="", U_SEIPesoC=0, observacions="", ruta="", magatzem=None,
+        transportista_nom=NOMS["138"], matricula="", U_SEIPesoC=0, observacions="", ruta="",
         palletitzable=False, is_granel=False, kg_total=0, kg_calendari=0,
         nomes_fora_calendari=False, num_comandes=0)
 
@@ -49,7 +49,6 @@ def test_sql_branca_d_entrega_i_parentesis(monkeypatch):
     r = sql.llistar_carregues("2026-11-24", "2026-11-24", tra_codis=["138"], estat=1)
     assert r["items"][0]["car_fecllegada"] == "2026-11-24"
     assert r["items"][0]["car_fecllegada_hora"] is None
-    assert r["items"][0]["car_magatzem"] == ""
     s = " ".join(vist["sql"].split())
     assert "h.U_SEIDataE >= ?" in s and "t.Name LIKE 'AGRI%'" in s
     # El filtre de transportista va despres del parentesi que tanca el OR.
@@ -97,7 +96,7 @@ def test_sql_carrega_sortida_es_queda_al_dia_planificat(monkeypatch):
         U_SEIDataS=datetime(2026, 11, 24), U_SEIHoraS=1151, U_SEIDataE=datetime(2026, 11, 23),
         U_SEIDataT=None, U_SEIHoraT=None, plan_DataS=datetime(2026, 11, 23), plan_HoraS=800,
         U_SEIEstado="S", tra_codi="064", transportista_nom=NOMS["064"], matricula="", U_SEIPesoC=0,
-        observacions="", ruta="", magatzem="14  ", palletitzable=True, is_granel=False, kg_total=0, kg_calendari=0,
+        observacions="", ruta="", palletitzable=True, is_granel=False, kg_total=0, kg_calendari=0,
         nomes_fora_calendari=False, num_comandes=0)
 
     class Conn:
@@ -112,9 +111,6 @@ def test_sql_carrega_sortida_es_queda_al_dia_planificat(monkeypatch):
     it = sql.llistar_carregues("2026-11-23", "2026-11-23")["items"][0]
     assert (it["car_fecsalida"], it["car_fecsalida_hora"]) == ("2026-11-23", "08:00")
     assert (it["car_sortida_real"], it["car_sortida_real_hora"]) == ("2026-11-24", "11:51")
-    # El calendari amaga les del magatzem 14: el camp arriba sense espais.
-    assert it["car_magatzem"] == "14"
     s = " ".join(vist["sql"].split())
     assert "OUTER APPLY" in s and "[@ASEI_ORDENCARGA]" in s
-    assert "CAST(h.U_SEIAlmacen AS nvarchar(8)) AS magatzem" in s
     assert "COALESCE(p.DataS, h.U_SEIDataS, h.CreateDate) >= ?" in s

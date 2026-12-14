@@ -19,11 +19,6 @@
     // <details> desplegable per reduir scroll vertical al calendari.
     const LLINDAR_PETITES_KG = 1000;
 
-    // Ordres de càrrega d'aquests magatzems (U_SEIAlmacen, on es carrega) que
-    // el calendari no pinta. Els trasllats 01 -> 14 es carreguen a l'01 i sí
-    // que hi surten. Decidit l'Oscar, 14/12/2026.
-    const MAGATZEMS_FORA_CALENDARI = ["14"];
-
     function capitalitzar(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
     function debounce(fn, delay) {
         let t = null;
@@ -279,10 +274,8 @@
     }
 
     function agruparPerDia(items) {
-        // Càrregues que només porten articles que no es compten (i palets), i
-        // les dels magatzems que no es pinten.
-        items = filtraPrats(items.filter(c => !c.nomes_fora_calendari
-            && !MAGATZEMS_FORA_CALENDARI.includes(String(c.car_magatzem || "").trim())));
+        // Càrregues que només porten articles que no es compten (i palets).
+        items = filtraPrats(items.filter(c => !c.nomes_fora_calendari));
         const perDia = new Map();
         for (const c of items) {
             const d = dataCalendari(c);

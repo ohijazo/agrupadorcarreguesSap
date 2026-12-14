@@ -16,3 +16,23 @@ def test_kg_calendari_exclou_el_30000_de_comandes_albarans_i_trasllats():
 
 def test_sql_llista_escapa_cometes():
     assert carregues._sql_llista(("30000", "O'K")) == "'30000','O''K'"
+
+
+def test_les_carregues_del_magatzem_14_no_surten_al_calendari(monkeypatch):
+    vist = {}
+
+    class Conn:
+        def execute(self, s, *params):
+            vist.setdefault("sql", " ".join(s.split()))
+            return type("R", (), {"fetchall": lambda self: [],
+                                  "fetchone": lambda self: type("N", (), {"n": 0})()})()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(carregues, "connectar", Conn)
+    carregues.llistar_carregues("2026-12-14", "2026-12-18")
+    s = vist["sql"]
+    assert "l8.WhsCode IN ('14')" in s
+    # La resta de linies nomes poden ser palets, i sense trasllats.
+    assert "l9.WhsCode NOT IN ('14')" in s and "FROM OWTQ q9" in s
