@@ -60,6 +60,7 @@
 }
 .estat-actiu   { background: #e8f5ed; color: var(--success); border: 1px solid var(--success-strong); }
 .estat-inactiu { background: var(--gray-100); color: var(--gray-700); border: 1px solid var(--gray-300); }
+.estat-tots     { background: #ebf4ff; color: #2c5282; border: 1px solid #90cdf4; }
 
 .btn-mini {
     background: transparent;

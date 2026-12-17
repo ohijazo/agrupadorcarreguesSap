@@ -99,7 +99,8 @@ CREATE TABLE IF NOT EXISTS usuaris (
     rol           TEXT         NOT NULL DEFAULT 'oficina',  -- 'admin' | 'oficina' | 'magatzem'
     actiu         BOOLEAN      NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    last_login_at TIMESTAMPTZ
+    last_login_at TIMESTAMPTZ,
+    tots_albarans BOOLEAN      NOT NULL DEFAULT FALSE   -- Gestio d'albarans: tots, no nomes els de l'SGA
 );
 
 -- FK de traçabilitat: declarats com ALTER TABLE perquè `agrupacions` i

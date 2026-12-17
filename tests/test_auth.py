@@ -120,6 +120,21 @@ def test_actualitzar_usuari_desactivar(usuaris_tmp):
     assert u2["actiu"] is False
 
 
+def test_tots_albarans(usuaris_tmp):
+    u = auth.crear_usuari("five@pytest.local", "secret123", "Test Five")
+    assert u["tots_albarans"] is False
+    assert auth.veu_tots_albarans(u["id"]) is False
+    assert auth.actualitzar_usuari(u["id"], tots_albarans=True)["tots_albarans"] is True
+    assert auth.veu_tots_albarans(u["id"]) is True
+    auth.actualitzar_usuari(u["id"], actiu=False)
+    assert auth.veu_tots_albarans(u["id"]) is False   # desactivat: res
+
+
+def test_crear_usuari_amb_tots_albarans(usuaris_tmp):
+    u = auth.crear_usuari("six@pytest.local", "secret123", "Test Six", tots_albarans=True)
+    assert auth.obtenir_usuari(u["id"])["tots_albarans"] is True
+
+
 def test_actualitzar_usuari_inexistent(usuaris_tmp):
     assert auth.actualitzar_usuari(999999, nom="X") is None
 

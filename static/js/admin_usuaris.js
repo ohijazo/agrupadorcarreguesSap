@@ -76,7 +76,7 @@ function rowHTML(u) {
         <tr data-id="${u.id}" class="${u.actiu ? '' : 'is-inactiu'}">
             <td><code>${escapeHtml(u.username)}</code></td>
             <td>${escapeHtml(u.nom)}</td>
-            <td>${rolBadge(u.rol)}</td>
+            <td>${rolBadge(u.rol)}${u.tots_albarans ? ` <span class="estat-badge estat-tots" title="A Gestió d'albarans veu tots els albarans amb càrrega, no només els de l'SGA">Tots els albarans</span>` : ""}</td>
             <td>${actiuBadge(u.actiu)}</td>
             <td class="muted-small">${fmtTs(u.created_at)}</td>
             <td class="muted-small">${fmtTs(u.last_login_at)}</td>
@@ -134,6 +134,7 @@ function obreModalEditar(u) {
     $("#f-nom").value = u.nom;
     $("#f-rol").value = u.rol;
     $("#f-actiu").checked = !!u.actiu;
+    $("#f-tots-albarans").checked = !!u.tots_albarans;
     $("#f-password").value = "";
     $("#f-password").required = false;
     $("#pwd-hint-create").hidden = true;
@@ -152,6 +153,7 @@ async function submitUsuari(ev) {
         username: $("#f-username").value.trim().toLowerCase(),
         nom: $("#f-nom").value.trim(),
         rol: $("#f-rol").value,
+        tots_albarans: $("#f-tots-albarans").checked,
     };
     try {
         if (state.editId == null) {
@@ -164,11 +166,12 @@ async function submitUsuari(ev) {
             });
             toast("success", `Usuari "${data.username}" creat.`);
         } else {
-            // Editar (només nom, rol, actiu — sense username ni password)
+            // Editar (només nom, rol, actiu, tots_albarans — sense username ni password)
             await fetchJ(`/api/admin/usuaris/${state.editId}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ nom: data.nom, rol: data.rol, actiu: $("#f-actiu").checked }),
+                body: JSON.stringify({ nom: data.nom, rol: data.rol, actiu: $("#f-actiu").checked,
+                                      tots_albarans: data.tots_albarans }),
             });
             toast("success", "Usuari actualitzat.");
         }

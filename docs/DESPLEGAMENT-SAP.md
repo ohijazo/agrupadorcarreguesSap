@@ -283,6 +283,15 @@ CREATE INDEX IX_SEIESTATSCOM_DOC ON [@SEIESTATSCOM] (U_SEIDocEntry);
 -- i ORDR(U_SEIOrdCargId) si encara no en té
 ```
 
+### Veure tots els albarans (permís per usuari)
+
+Per defecte, Gestió d'albarans només mostra els albarans de l'SGA. A
+Administració d'usuaris, la casella **«Veu tots els albarans»** fa que aquell
+usuari (admin o oficina) vegi tots els albarans amb càrrega, els faci qui els
+faci a SAP. Va amb la migració `012_usuaris_tots_albarans.sql`, que
+`deploy.sh` aplica sola. No cal tocar el `.env` ni que l'usuari torni a
+iniciar sessió.
+
 ## 10. Cancel·lar albarans de l'SGA
 
 És la primera funció que **escriu a SAP**: fa `POST DeliveryNotes(N)/Cancel` pel

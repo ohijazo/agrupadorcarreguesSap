@@ -252,7 +252,7 @@ def test_api_albarans(client, monkeypatch):
     r = c.get("/api/albarans?desde=2026-11-01&fins=2026-11-09")
     assert r.status_code == 200
     assert r.get_json() == {"albarans": [{"docentry": 148, "cancelable": False}],
-                            "pdf": True, "cancelar": False}
+                            "pdf": True, "cancelar": False, "tots": False}
     assert rebut == [(date(2026, 11, 1), date(2026, 11, 9), [22, 23])]
 
 
@@ -296,6 +296,7 @@ def amb_rol(client, monkeypatch):
     c, app_module, _ = client
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setattr(app_module, "llistar_albarans_dates", lambda *a: [])
+    monkeypatch.setattr(app_module.auth, "veu_tots_albarans", lambda _id: False)
     _mock_get(monkeypatch, app_module, _Resp())
 
     def entra(rol):
@@ -319,6 +320,50 @@ def test_oficina_i_admin_hi_tenen_acces(amb_rol, rol):
     assert b'href="/albarans"' in r.data  # entrada del menu
     assert c.get("/api/albarans?desde=2026-11-09&fins=2026-11-09").status_code == 200
     assert c.get("/albarans/148/pdf").status_code == 200
+
+
+# --- Permis 'tots_albarans' (Administracio d'usuaris) ------------------------
+# Tots els albarans amb carrega, de qualsevol usuari de SAP; nomes es poden
+# cancel·lar els de l'SGA.
+@pytest.mark.parametrize("rol", ["admin", "oficina"])
+def test_tots_albarans_sense_filtre_d_usuari(amb_rol, monkeypatch, rol):
+    c = amb_rol(rol)
+    import app as app_module
+    rebut = []
+    monkeypatch.setenv("ALBARANS_SGA_USUARIS", "22,23")
+    monkeypatch.setenv("CANCELAR_ALBARANS", "true")
+    monkeypatch.setattr(app_module.auth, "veu_tots_albarans", lambda _id: True)
+    monkeypatch.setattr(app_module, "llistar_albarans_dates", lambda d, f, u: rebut.append(u) or [
+        {"docentry": 1, "usuari": 22, "obert": True, "cancelat": False},
+        {"docentry": 2, "usuari": 5, "obert": True, "cancelat": False}])
+    j = c.get("/api/albarans?desde=2026-11-09&fins=2026-11-09").get_json()
+    assert rebut == [None]
+    assert j["tots"] is True
+    assert {a["docentry"]: a["cancelable"] for a in j["albarans"]} == {1: True, 2: False}
+
+
+def test_sense_tots_albarans_nomes_els_de_l_sga(amb_rol, monkeypatch):
+    c = amb_rol("oficina")
+    import app as app_module
+    rebut = []
+    monkeypatch.setenv("ALBARANS_SGA_USUARIS", "22,23")
+    monkeypatch.setattr(app_module, "llistar_albarans_dates", lambda d, f, u: rebut.append(u) or [])
+    j = c.get("/api/albarans?desde=2026-11-09&fins=2026-11-09").get_json()
+    assert rebut == [[22, 23]] and j["tots"] is False
+
+
+def test_tots_albarans_si_pg_falla_nomes_els_de_l_sga(amb_rol, monkeypatch):
+    c = amb_rol("oficina")
+    import app as app_module
+    rebut = []
+
+    def peta(_id):
+        raise RuntimeError("PG caigut")
+    monkeypatch.setenv("ALBARANS_SGA_USUARIS", "22,23")
+    monkeypatch.setattr(app_module.auth, "veu_tots_albarans", peta)
+    monkeypatch.setattr(app_module, "llistar_albarans_dates", lambda d, f, u: rebut.append(u) or [])
+    assert c.get("/api/albarans?desde=2026-11-09&fins=2026-11-09").status_code == 200
+    assert rebut == [[22, 23]]
 
 
 def test_menu_magatzem_sense_gestio_albarans(amb_rol):

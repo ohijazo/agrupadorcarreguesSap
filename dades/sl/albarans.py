@@ -34,19 +34,20 @@ def llistar_albarans_carregues(carregues: list[int]) -> list[dict]:
     return sorted(albarans, key=lambda a: (a["carrega"], a["docentry"]))
 
 
-def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int]) -> list[dict]:
+def llistar_albarans_dates(desde: date, fins: date, usuaris: list[int] | None) -> list[dict]:
     # PENDENT: els trasllats d'estoc (OWTR) nomes surten per SQL, que es el
-    # backend d'aquesta funcio a produccio.
-    usuaris = sorted({int(u) for u in usuaris or []})
-    if not usuaris:
-        return []
+    # backend d'aquesta funcio a produccio. `usuaris` None: tots els usuaris.
+    if usuaris is not None:
+        usuaris = sorted({int(u) for u in usuaris})
+        if not usuaris:
+            return []
     de, fi = od.data_hora(desde), od.data_hora(fins + timedelta(days=1))
     docs = client().tot(
         ALBARANS,
         select=_CAMPS,
         filtre=od.i(f"((DocDate ge {de} and DocDate lt {fi}) or "
                     f"(CreationDate ge {de} and CreationDate lt {fi}))",
-                    od.qualsevol_num("UserSign", usuaris),
+                    *([od.qualsevol_num("UserSign", usuaris)] if usuaris is not None else []),
                     "U_SEIOrdCargId ne null",
                     "CancelStatus ne 'csCancellation'"),
     )

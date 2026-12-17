@@ -380,6 +380,10 @@ async function refrescar() {
         albState.albarans = j.albarans || [];
         albState.pdf = !!j.pdf;
         albState.granel = !!j.granel;   // el rol 'granel' no pot enviar avisos
+        const subtitol = document.getElementById("alb-subtitol");
+        if (subtitol && j.tots) {   // permis `tots_albarans` (Administracio d'usuaris)
+            subtitol.textContent = "Tots els albarans de venda de les càrregues, els faci qui els faci a SAP";
+        }
         // La selecció es manté pels albarans que encara hi són i es poden imprimir.
         const ara = new Set(albState.albarans.filter(imprimible).map(a => a.docentry));
         for (const d of [...albState.sel]) if (!ara.has(d)) albState.sel.delete(d);

@@ -85,7 +85,8 @@ def verify_password(plain: str, stored: str) -> bool:
 # ---------------------------------------------------------------------------
 # CRUD usuaris
 # ---------------------------------------------------------------------------
-def crear_usuari(username: str, password: str, nom: str, rol: str = "oficina") -> dict:
+def crear_usuari(username: str, password: str, nom: str, rol: str = "oficina",
+                 tots_albarans: bool = False) -> dict:
     username = (username or "").strip().lower()
     if not es_email_valid(username):
         raise ValueError("L'usuari ha de ser un email vàlid (p.ex. nom@agrienergia.com)")
@@ -94,13 +95,13 @@ def crear_usuari(username: str, password: str, nom: str, rol: str = "oficina") -
     h = hash_password(password)
     row = db.fetch_one(
         """
-        INSERT INTO usuaris (username, password_hash, nom, rol)
-        VALUES (%s, %s, %s, %s)
-        RETURNING id, username, nom, rol, actiu, created_at
+        INSERT INTO usuaris (username, password_hash, nom, rol, tots_albarans)
+        VALUES (%s, %s, %s, %s, %s)
+        RETURNING id, username, nom, rol, actiu, created_at, tots_albarans
         """,
-        (username, h, nom.strip(), rol),
+        (username, h, nom.strip(), rol, bool(tots_albarans)),
     )
-    audit.log("usuari_creat", target=username, detall={"rol": rol})
+    audit.log("usuari_creat", target=username, detall={"rol": rol, "tots_albarans": bool(tots_albarans)})
     return dict(row)
 
 
@@ -121,7 +122,7 @@ def actualitza_last_login(user_id: int) -> None:
 def llistar_usuaris() -> list[dict]:
     return [dict(r) for r in db.fetch_all(
         """
-        SELECT id, username, nom, rol, actiu, created_at, last_login_at
+        SELECT id, username, nom, rol, actiu, created_at, last_login_at, tots_albarans
         FROM usuaris
         ORDER BY actiu DESC, username
         """
@@ -131,7 +132,7 @@ def llistar_usuaris() -> list[dict]:
 def obtenir_usuari(id_: int) -> dict | None:
     r = db.fetch_one(
         """
-        SELECT id, username, nom, rol, actiu, created_at, last_login_at
+        SELECT id, username, nom, rol, actiu, created_at, last_login_at, tots_albarans
         FROM usuaris WHERE id = %s
         """,
         (id_,),
@@ -140,9 +141,11 @@ def obtenir_usuari(id_: int) -> dict | None:
 
 
 def actualitzar_usuari(id_: int, nom: str | None = None, rol: str | None = None,
-                       actiu: bool | None = None) -> dict | None:
+                       actiu: bool | None = None,
+                       tots_albarans: bool | None = None) -> dict | None:
     """Actualitza camps mutables. Retorna l'usuari actualitzat o None si no existeix."""
-    sets, params = [], []
+    sets: list[str] = []
+    params: list = []
     if nom is not None:
         nom = nom.strip()
         if not nom:
@@ -157,6 +160,9 @@ def actualitzar_usuari(id_: int, nom: str | None = None, rol: str | None = None,
     if actiu is not None:
         sets.append("actiu = %s")
         params.append(bool(actiu))
+    if tots_albarans is not None:
+        sets.append("tots_albarans = %s")
+        params.append(bool(tots_albarans))
     if not sets:
         return obtenir_usuari(id_)
     params.append(id_)
@@ -164,9 +170,16 @@ def actualitzar_usuari(id_: int, nom: str | None = None, rol: str | None = None,
     audit.log(
         "usuari_actualitzat",
         target=str(id_),
-        detall={"nom": nom, "rol": rol, "actiu": actiu},
+        detall={"nom": nom, "rol": rol, "actiu": actiu, "tots_albarans": tots_albarans},
     )
     return obtenir_usuari(id_)
+
+
+def veu_tots_albarans(id_: int) -> bool:
+    """Gestio d'albarans: tots els albarans amb carrega, no nomes els de l'SGA.
+    Es llegeix a cada peticio (no de la sessio): el canvi de l'admin val de seguida."""
+    r = db.fetch_one("SELECT tots_albarans FROM usuaris WHERE id = %s AND actiu", (id_,))
+    return bool(r and r["tots_albarans"])
 
 
 def canvi_contrasenya(id_: int, nova: str) -> bool:

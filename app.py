@@ -441,6 +441,9 @@ def api_admin_usuaris_crear():
     nom = (body.get("nom") or "").strip()
     rol = (body.get("rol") or "oficina").strip()
     password = body.get("password") or ""
+    tots_albarans = body.get("tots_albarans", False)
+    if not isinstance(tots_albarans, bool):
+        return _err_validacio("tots_albarans ha de ser cert o fals.")
     if not auth.es_email_valid(username):
         return _err_validacio("L'usuari ha de ser un email vàlid (p.ex. nom@agrienergia.com).")
     if not nom:
@@ -448,7 +451,7 @@ def api_admin_usuaris_crear():
     if len(password) < 8:
         return _err_validacio("La contrasenya ha de tenir com a mínim 8 caràcters.")
     try:
-        user = auth.crear_usuari(username, password, nom, rol)
+        user = auth.crear_usuari(username, password, nom, rol, tots_albarans)
         return jsonify({"id": user["id"], "username": user["username"], "rol": user["rol"]}), 201
     except ValueError as e:
         return _err_validacio(str(e))
@@ -478,12 +481,16 @@ def api_admin_usuaris_actualitzar(id_):
     actiu = body.get("actiu")
     if actiu is False and session.get("user_id") == id_:
         return _err_validacio("No pots desactivar el teu propi compte.")
+    tots_albarans = body.get("tots_albarans")
+    if tots_albarans is not None and not isinstance(tots_albarans, bool):
+        return _err_validacio("tots_albarans ha de ser cert o fals.")
     try:
         user = auth.actualitzar_usuari(
             id_,
             nom=body.get("nom"),
             rol=body.get("rol"),
             actiu=actiu,
+            tots_albarans=tots_albarans,
         )
         if not user:
             return jsonify({"error": "Usuari no trobat."}), 404
@@ -849,6 +856,18 @@ def _usuaris_sga() -> set[int]:
     return {int(x) for x in crus.replace(" ", "").split(",") if x.isdigit()}
 
 
+def _veu_tots_albarans() -> bool:
+    """L'usuari te el permis de veure tots els albarans amb carrega (no nomes
+    els de l'SGA). Es marca a Administracio d'usuaris. Sense PostgreSQL, no."""
+    if not auth.auth_enabled() or not session.get("user_id") or _es_rol_granel():
+        return False
+    try:
+        return auth.veu_tots_albarans(session["user_id"])
+    except Exception:
+        log.warning("No s'ha pogut llegir el permis tots_albarans", exc_info=True)
+        return False
+
+
 # Una cancel·lacio alhora per albara: la comprovacio d'estat i el POST han
 # d'anar junts perque dues persones (o un doble clic) no facin dues crides a
 # SAP. Un Lock() de Python nomes valia dins d'un proces, i Gunicorn en te
@@ -915,8 +934,10 @@ def _desa_cancelat(doc_entry: int, docnum: int, operari: str, motiu: str) -> Non
 @auth.requires_rol("admin", "oficina", auth.ROL_GRANEL)
 def api_albarans():
     """Albarans de l'SGA (amb carrega) amb data entre `?desde` i `?fins`
-    (YYYY-MM-DD, tots dos inclosos, 31 dies com a maxim). Per al rol 'granel',
-    els de granel amb transport propi, sense cancel·lar."""
+    (YYYY-MM-DD, tots dos inclosos, 31 dies com a maxim). Amb el permis
+    `tots_albarans`, els de qualsevol usuari de SAP (nomes es poden cancel·lar
+    els de l'SGA). Per al rol 'granel', els de granel amb transport propi,
+    sense cancel·lar."""
     rang, err = valida_rang_dates(request.args.get("desde"), request.args.get("fins"))
     if err:
         return _err_validacio(err)
@@ -931,7 +952,8 @@ def api_albarans():
             return jsonify({"albarans": albarans, "pdf": bool(_crystal_pdf_url()),
                             "cancelar": False, "granel": True})
         sga = _usuaris_sga()
-        albarans = llistar_albarans_dates(desde_d, fins_d, sorted(sga))
+        tots = _veu_tots_albarans()
+        albarans = llistar_albarans_dates(desde_d, fins_d, None if tots else sorted(sga))
         cancelar = _cancelar_albarans_actiu()
         for a in albarans:
             # Orientatiu per pintar el boto; la comprovacio de debo es fa en
@@ -948,7 +970,8 @@ def api_albarans():
         for a in albarans:
             if a["docentry"] in notificats:
                 a["notificat_per"], a["notificat_ts"] = notificats[a["docentry"]]
-        return jsonify({"albarans": albarans, "pdf": bool(_crystal_pdf_url()), "cancelar": cancelar})
+        return jsonify({"albarans": albarans, "pdf": bool(_crystal_pdf_url()), "cancelar": cancelar,
+                        "tots": tots})
     except backend_dades.ERRORS_DADES:
         log.exception("DB error a albarans")
         return _err_db()
